@@ -1,0 +1,9 @@
+# Personal coaching logs stay local & private by default
+coaching-log/*
+!coaching-log/README.md
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+node_modules/

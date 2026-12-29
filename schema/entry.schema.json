@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://human-nature.local/schema/entry.schema.json",
+  "title": "human-nature Knowledge Base Entry",
+  "description": "Canonical schema for behavioral science & behavioral economics effects, replication caveats, and future Phase 3+ mental models.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "domain",
+    "cluster",
+    "epistemic_type",
+    "evidence_grade",
+    "usage_mode",
+    "lenses",
+    "linguistic_cues",
+    "boundary_conditions",
+    "sources_foundational",
+    "sources_replication",
+    "last_audited"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2
+    },
+    "aliases": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "domain": {
+      "type": "string",
+      "enum": [
+        "behavioral-science",
+        "behavioral-economics",
+        "systems-thinking",
+        "strategy",
+        "statistics",
+        "logic-rhetoric"
+      ]
+    },
+    "cluster": {
+      "type": "string",
+      "enum": [
+        "framing-and-presentation",
+        "risk-loss-and-value",
+        "evidence-and-probability",
+        "memory-salience-and-fluency",
+        "social-proof-and-authority",
+        "time-defaults-and-friction",
+        "myths-and-caveats"
+      ]
+    },
+    "epistemic_type": {
+      "type": "string",
+      "enum": [
+        "empirical-effect",
+        "formal-model",
+        "heuristic-principle",
+        "rhetorical-fallacy"
+      ]
+    },
+    "evidence_grade": {
+      "type": "string",
+      "enum": [
+        "robust",
+        "context-dependent",
+        "contested-or-failed",
+        "not-applicable"
+      ]
+    },
+    "usage_mode": {
+      "type": "string",
+      "enum": [
+        "coach-and-decode",
+        "warn-on-citation"
+      ]
+    },
+    "lenses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["debias", "decode", "apply-ethically"]
+      },
+      "minItems": 1
+    },
+    "mechanism_debated": {
+      "type": "boolean"
+    },
+    "effect_attenuation": {
+      "type": "boolean"
+    },
+    "thinkers": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "books": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "pairings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "linguistic_cues": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 2
+    },
+    "boundary_conditions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "sources_foundational": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "sources_replication": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "last_audited": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}$"
+    }
+  }
+}

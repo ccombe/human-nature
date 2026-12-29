@@ -1,0 +1,23 @@
+# Empirically Validated Debiasing Playbook
+
+Use this reference when crafting **Before & After Rewrites** or **Socratic Questions**. Grounded in Fischhoff (1982), Larrick (2004), Soll, Milkman & Payne (2015), and Hertwig & Grüne-Yanoff's (2017) *cognitive boost* framework (see `docs/research/language-framing-and-debiasing.md` for full DOIs).
+
+## Core Evidence Rules
+- **Awareness warnings fail**: telling writers "try to be unbiased" rarely shifts judgment (Fischhoff, 1982; Lord et al., 1984).
+- **Avoid "you are biased" framing**: accusing a writer activates the bias blind spot (Pronin et al., 2002); diagnose *the phrasing and how a reader's brain processes it*.
+- **Watch the analytic backfire**: lecturing readers about the *identifiable victim effect* can reduce compassion without increasing statistical concern (Small et al., 2007); pair the human story *with* the base rate instead of shaming the story.
+
+## 10 Actionable Debiasing Moves
+
+| Technique & Anchor Study | Target Writing Flaw | Voice-Preserving Rewrite Pattern | Sharp Socratic Question |
+| :--- | :--- | :--- | :--- |
+| **1. Consider the Opposite** *(Lord et al., 1984)* | One-sided arguments, confirmation bias, selective evidence | Add a steelmanned counter-hypothesis and state what evidence would change the conclusion. | *"If a sharp critic used the exact same facts to argue the opposite, what would their strongest paragraph say?"* |
+| **2. Prospective Hindsight / Pre-Mortem** *(Mitchell et al., 1989; Klein, 2007)* | Optimistic launch plans, planning fallacy, overconfident proposals | Add a 2-sentence failure scenario: *"Assume this stalls in 6 months; the two likeliest causes are..."* | *"Suppose it's one year from today and this plan failed — what are the two most ordinary reasons why?"* |
+| **3. Outside View / Reference Class** *(Kahneman & Lovallo, 1993; Flyvbjerg, 2008)* | Inside-view timelines, anecdotes presented as typical outcomes | Anchor the forecast or case study to the historical base rate of comparable projects/cases first. | *"Before looking at why our case is special, how often have comparable projects hit this target?"* |
+| **4. Dual Verbal–Numeric Calibration** *(Budescu et al., 2009; Mellers et al., 2015)* | Fuzzy probability words ("likely," "rare," "inevitable") or overprecise point estimates | Pair verbal confidence with an explicit range inline: *"likely (60–75%)"* or *"6–9 months (p50–p90)."* | *"If someone reads 'very likely' here as 95% and you meant 70%, does their decision change?"* |
+| **5. Natural Frequencies & Absolute Risk** *(Gigerenzer & Hoffrage, 1995; Akl et al., 2011)* | Relative-risk headlines ("doubles risk!"), denominator neglect, opaque conditional probabilities | State the baseline and change per 1,000 (or 100): *"rises from 2 to 4 per 1,000 people (+0.2 pp, or 2x relative)."* | *"Out of 1,000 people/cases, how many actually change state because of this?"* |
+| **6. Evaluative Labels & Less-Is-More** *(Peters et al., 2007, 2009)* | Dense metric dumps, buried decision criteria, choice overload | Cut secondary metrics; pair key figures with a plain evaluative anchor ("above/below the 12% industry median"). | *"Which single number should actually drive the decision, and what benchmark tells a non-expert if it's good?"* |
+| **7. Dual-Frame Symmetry** *(Levin et al., 1998; Chong & Druckman, 2007)* | Unilateral gain-only or loss-only framing | Show both sides briefly (*"90% survive / 10% do not"*; *"saves $X while risking $Y"*). | *"Does this recommendation still feel obvious if you state the exact same numbers in the opposite frame?"* |
+| **8. Injunctive-Anchored Social Norms** *(Cialdini et al., 1990; Schultz et al., 2007)* | Normative boomerang ("everyone ignores X"), vague herd claims | Replace widespread-bad-behavior framing with approved behavior or a specific peer-group majority. | *"Are you accidentally normalizing the behavior you're trying to stop by telling readers how common it is?"* |
+| **9. Mechanistic "How" Check** *(Rozenblit & Keil, 2002)* | Hindsight inevitability, causal hand-waving, curse of knowledge | Replace causal buzzwords with the concrete step-by-step link (*"A causes B via C"*) and flag unknown links. | *"If you had to draw the causal chain in three concrete steps without jargon, which arrow is weakest?"* |
+| **10. Concrete Action Channel** *(Leventhal et al., 1965; Sunstein, 2020)* | Urgent warnings with vague calls to action, high sludge, bystander diffusion | Name one owner, one immediate next step, and remove unnecessary choice branches. | *"If a reader agrees 100% with this memo, what exact 2-minute action can they take right now?"* |
