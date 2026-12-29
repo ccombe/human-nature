@@ -375,6 +375,90 @@ function renderResults(
 
   const matchedSet = new Set(highlightInfo?.matchedIndices ?? []);
 
+  const jumpToFinding = (idx: number, scrollCard = true): void => {
+    document
+      .querySelectorAll(".index-row.active")
+      .forEach((r) => r.classList.remove("active"));
+    $(`.index-row[data-index-idx="${idx}"]`)?.classList.add("active");
+
+    document
+      .querySelectorAll(".finding-card.focused")
+      .forEach((c) => c.classList.remove("focused"));
+    const cardEl = $(`.finding-card[data-card-index="${idx}"]`);
+    if (cardEl) {
+      cardEl.classList.add("focused");
+      if (scrollCard) {
+        cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+
+    if (matchedSet.has(idx) && activeTabId !== null) {
+      sendToTab(
+        activeTabId,
+        { type: "HN_SCROLL_TO_HIGHLIGHT", index: idx },
+        meta.url
+      ).catch((err) => console.warn("[human-nature] Scroll to highlight failed:", err));
+    }
+  };
+
+  // Clickable Findings Index for instant navigation on both the page and side panel
+  const indexBox = document.createElement("nav");
+  indexBox.className = "findings-index";
+  indexBox.setAttribute("aria-label", "Findings index");
+
+  const indexHead = document.createElement("div");
+  indexHead.className = "findings-index-head";
+  const indexTitle = document.createElement("span");
+  indexTitle.textContent = "Jump to highlight";
+  const indexSub = document.createElement("span");
+  indexSub.textContent =
+    matchedSet.size > 0
+      ? `${matchedSet.size} linked on page`
+      : `${result.findings.length} in panel`;
+  indexHead.append(indexTitle, indexSub);
+  indexBox.appendChild(indexHead);
+
+  const indexList = document.createElement("div");
+  indexList.className = "findings-index-list";
+
+  result.findings.forEach((f, idx) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "index-row";
+    row.dataset.indexIdx = String(idx);
+    row.title = matchedSet.has(idx)
+      ? "Scroll page to highlighted text & focus card"
+      : "Jump to card in Side Panel";
+
+    const num = document.createElement("span");
+    num.className = `ref-num ${f.evidence_grade}`;
+    num.textContent = String(idx + 1);
+
+    const body = document.createElement("div");
+    body.className = "index-row-body";
+
+    const rTitle = document.createElement("div");
+    rTitle.className = "index-row-title";
+    rTitle.textContent = socraticMode ? `Excerpt #${idx + 1} (Socratic)` : f.name;
+
+    const rQuote = document.createElement("div");
+    rQuote.className = "index-row-quote";
+    rQuote.textContent = `"${f.quote}"`;
+
+    body.append(rTitle, rQuote);
+
+    const jump = document.createElement("span");
+    jump.className = "index-row-jump";
+    jump.textContent = matchedSet.has(idx) ? "On page ↗" : "Card ↓";
+
+    row.append(num, body, jump);
+    row.addEventListener("click", () => jumpToFinding(idx, true));
+    indexList.appendChild(row);
+  });
+
+  indexBox.appendChild(indexList);
+  container.appendChild(indexBox);
+
   result.findings.forEach((f, idx) => {
     const card = document.createElement("article");
     card.className = "finding-card";
@@ -404,25 +488,23 @@ function renderResults(
     card.appendChild(head);
 
     const quoteBox = document.createElement("blockquote");
-    quoteBox.className = `quote-box ${f.evidence_grade}`;
+    quoteBox.className = `quote-box ${f.evidence_grade}${matchedSet.has(idx) && activeTabId !== null ? " clickable" : ""}`;
     const qText = document.createElement("div");
     qText.textContent = `"${f.quote}"`;
     quoteBox.appendChild(qText);
 
     if (matchedSet.has(idx) && activeTabId !== null) {
-      const targetTabId = activeTabId;
+      quoteBox.title = "Click to jump to this highlighted passage on the page";
+      quoteBox.addEventListener("click", () => jumpToFinding(idx, false));
       const qFoot = document.createElement("div");
       qFoot.className = "quote-footer";
       const locBtn = document.createElement("button");
       locBtn.type = "button";
       locBtn.className = "btn btn-ghost btn-sm";
       locBtn.textContent = "Locate on page ↗";
-      locBtn.addEventListener("click", () => {
-        sendToTab(
-          targetTabId,
-          { type: "HN_SCROLL_TO_HIGHLIGHT", index: idx },
-          meta.url
-        ).catch((err) => console.warn("[human-nature] Scroll to highlight failed:", err));
+      locBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        jumpToFinding(idx, false);
       });
       qFoot.appendChild(locBtn);
       quoteBox.appendChild(qFoot);
@@ -446,6 +528,8 @@ function renderResults(
       revBtn.addEventListener("click", () => {
         title.textContent = f.name;
         badge.textContent = f.evidence_grade;
+        const idxTitle = $(`.index-row[data-index-idx="${idx}"] .index-row-title`);
+        if (idxTitle) idxTitle.textContent = f.name;
         revealWrap.classList.remove("hidden");
         revBtn.remove();
       });
@@ -568,6 +652,10 @@ function renderResults(
 
 function focusCard(index: number): void {
   activateTab("analyze");
+  document
+    .querySelectorAll(".index-row.active")
+    .forEach((r) => r.classList.remove("active"));
+  $(`.index-row[data-index-idx="${index}"]`)?.classList.add("active");
   document
     .querySelectorAll(".finding-card.focused")
     .forEach((c) => c.classList.remove("focused"));
