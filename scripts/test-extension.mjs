@@ -31,6 +31,10 @@ assert.ok(
   !(manifest.host_permissions || []).includes("<all_urls>"),
   "Must NOT request <all_urls>"
 );
+assert.ok(
+  (manifest.optional_host_permissions || []).includes("https://*/*"),
+  "Must declare optional_host_permissions for per-site Side Panel fallback"
+);
 
 for (const iconPath of Object.values(manifest.icons)) {
   const full = path.join(EXT_DIR, iconPath);

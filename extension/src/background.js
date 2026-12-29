@@ -44,6 +44,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
   }
 
+  // Pre-inject the page bridge immediately while the context-menu activeTab grant is fresh.
+  if (tab.url && /^https?:/i.test(tab.url)) {
+    chrome.scripting
+      .executeScript({ target: { tabId: tab.id }, files: ["src/page-bridge.js"] })
+      .catch(() => {});
+  }
+
   const intent = {
     mode: info.menuItemId === MENU_ANALYZE_SELECTION ? "selection" : "page",
     selectionText: info.selectionText || "",

@@ -29,7 +29,7 @@ let handoffContext = null;
 // --- DOM helpers ---
 const $ = (sel) => document.querySelector(sel);
 
-function setStatus(msg, { isError = false } = {}) {
+function setStatus(msg, { isError = false, actionLabel = "", onAction = null } = {}) {
   const el = $("#status-banner");
   if (!msg) {
     el.classList.add("hidden");
@@ -37,7 +37,21 @@ function setStatus(msg, { isError = false } = {}) {
     el.textContent = "";
     return;
   }
-  el.textContent = msg;
+  el.textContent = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  el.appendChild(span);
+  if (actionLabel && typeof onAction === "function") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-primary btn-sm";
+    btn.style.marginTop = "6px";
+    btn.style.display = "inline-block";
+    btn.textContent = actionLabel;
+    btn.addEventListener("click", onAction);
+    el.appendChild(document.createElement("br"));
+    el.appendChild(btn);
+  }
   el.classList.remove("hidden");
   el.classList.toggle("error", isError);
 }
@@ -66,15 +80,57 @@ async function getActiveTab() {
   return tab || null;
 }
 
-async function ensureBridge(tabId) {
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    files: ["src/page-bridge.js"],
-  });
+function getOriginPattern(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return `${u.origin}/*`;
+  } catch {
+    return null;
+  }
 }
 
-async function sendToTab(tabId, message) {
-  await ensureBridge(tabId);
+function isHostPermissionError(err) {
+  const m = String(err?.message || err || "");
+  return /Cannot access contents of the page|Missing host permission|manifest must request permission/i.test(
+    m
+  );
+}
+
+async function ensureBridge(tabId, tabUrl = "") {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["src/page-bridge.js"],
+    });
+  } catch (err) {
+    if (!isHostPermissionError(err)) throw err;
+    const originPattern = getOriginPattern(tabUrl);
+    if (!originPattern || !chrome.permissions?.request) throw err;
+    let granted = false;
+    try {
+      granted = await chrome.permissions.request({ origins: [originPattern] });
+    } catch {
+      granted = false;
+    }
+    if (!granted) {
+      const host = new URL(tabUrl).hostname;
+      const permErr = new Error(
+        `Site access is needed for ${host} (activeTab expired after switching or reloading tabs).`
+      );
+      permErr.needsOriginGrant = originPattern;
+      permErr.hostname = host;
+      throw permErr;
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["src/page-bridge.js"],
+    });
+  }
+}
+
+async function sendToTab(tabId, message, tabUrl = "") {
+  await ensureBridge(tabId, tabUrl);
   return chrome.tabs.sendMessage(tabId, message);
 }
 
@@ -438,15 +494,16 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
     let highlightInfo = null;
     if (shouldHighlight && settings.highlightPage && tabId && result.findings.length > 0) {
       try {
-        highlightInfo = await sendToTab(tabId, {
-          type: "HN_APPLY_HIGHLIGHTS",
-          findings: result.findings,
-        });
+        highlightInfo = await sendToTab(
+          tabId,
+          { type: "HN_APPLY_HIGHLIGHTS", findings: result.findings },
+          url
+        );
       } catch {
         // Page might not permit script injection (e.g. chrome://)
       }
     } else if (tabId && result.findings.length === 0) {
-      sendToTab(tabId, { type: "HN_CLEAR_HIGHLIGHTS" }).catch(() => {});
+      sendToTab(tabId, { type: "HN_CLEAR_HIGHLIGHTS" }, url).catch(() => {});
     }
 
     setStatus("");
@@ -482,7 +539,7 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
       return;
     }
 
-    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" });
+    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" }, tab.url);
     if (mode === "selection") {
       const sel = (extracted?.selection || fallbackSelection || "").trim();
       if (!sel) {
@@ -508,6 +565,23 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
       });
     }
   } catch (err) {
+    if (err?.needsOriginGrant) {
+      setStatus(
+        `Grant one-time access to ${err.hostname} so the Side Panel can read and highlight this tab:`,
+        {
+          isError: false,
+          actionLabel: `Allow ${err.hostname} & Scan`,
+          onAction: async () => {
+            const ok = await chrome.permissions.request({
+              origins: [err.needsOriginGrant],
+            });
+            if (ok) runFromActiveTab(mode, fallbackSelection);
+            else setStatus("Permission was declined. You can still paste text below.", { isError: true });
+          },
+        }
+      );
+      return;
+    }
     setStatus(
       `Could not read this page (${err?.message || "permission restricted"}). Try pasting the text below.`,
       { isError: true }
@@ -529,7 +603,7 @@ async function copyWebPrompt(mode) {
       return;
     }
 
-    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" });
+    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" }, tab.url);
     const text =
       mode === "selection"
         ? (extracted?.selection || "").trim()
@@ -565,6 +639,23 @@ async function copyWebPrompt(mode) {
       `Copied ${mode} prompt (${text.split(/\s+/).length} words). Paste into Gemini, Claude, or ChatGPT, then paste the JSON reply below.`
     );
   } catch (err) {
+    if (err?.needsOriginGrant) {
+      setStatus(
+        `Grant one-time access to ${err.hostname} to copy the page prompt:`,
+        {
+          isError: false,
+          actionLabel: `Allow ${err.hostname} & Copy Prompt`,
+          onAction: async () => {
+            const ok = await chrome.permissions.request({
+              origins: [err.needsOriginGrant],
+            });
+            if (ok) copyWebPrompt(mode);
+            else setStatus("Permission was declined.", { isError: true });
+          },
+        }
+      );
+      return;
+    }
     setStatus(`Could not copy prompt: ${err?.message || "unknown error"}`, {
       isError: true,
     });
@@ -590,17 +681,19 @@ async function applyWebHandoffResponse() {
     activeTabId = targetTabId;
 
     let highlightInfo = null;
+    const targetUrl = handoffContext?.url || tab?.url || "";
     if (settings.highlightPage && targetTabId && result.findings.length > 0) {
       try {
-        highlightInfo = await sendToTab(targetTabId, {
-          type: "HN_APPLY_HIGHLIGHTS",
-          findings: result.findings,
-        });
+        highlightInfo = await sendToTab(
+          targetTabId,
+          { type: "HN_APPLY_HIGHLIGHTS", findings: result.findings },
+          targetUrl
+        );
       } catch {
         // Active tab may have changed to a restricted page
       }
     } else if (targetTabId && result.findings.length === 0) {
-      sendToTab(targetTabId, { type: "HN_CLEAR_HIGHLIGHTS" }).catch(() => {});
+      sendToTab(targetTabId, { type: "HN_CLEAR_HIGHLIGHTS" }, targetUrl).catch(() => {});
     }
 
     setStatus("");
