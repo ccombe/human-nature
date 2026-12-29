@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: MIT
-// On-demand content bridge injected strictly via activeTab + chrome.scripting.
-// Extracts page/selection text and highlights matched findings inline with
-// numbered reference pills and hover/click citation popovers.
+// On-demand content bridge injected strictly via activeTab / per-site permission + chrome.scripting.
+// Extracts page/selection text and highlights matched findings inline in the page HTML
+// with numbered reference pills [1] and hover/click citation popovers.
 
 (() => {
-  if (window.__hnPageBridgeInstalled) return;
-  window.__hnPageBridgeInstalled = true;
+  // If an active bridge from this exact extension instance is already listening, keep it.
+  // If the extension was reloaded (old chrome.runtime.id became undefined), replace cleanly.
+  if (typeof window.__hnPageBridgeAlive === "function") {
+    try {
+      if (window.__hnPageBridgeAlive()) return;
+    } catch {
+      // Old context invalidated; proceed to reinstall cleanly.
+    }
+    try {
+      window.__hnPageBridgeTeardown?.();
+    } catch {}
+  }
 
   const STYLE_ID = "hn-highlight-styles";
   const POPOVER_ID = "hn-floating-popover";
@@ -23,48 +33,56 @@
     "MATH",
     "CANVAS",
     "IFRAME",
-    "BUTTON",
     "NAV",
-    "HEADER",
     "FOOTER",
   ]);
-  const BLOCK_SELECTOR = "article p, article li, article h1, article h2, article h3, article h4, article blockquote, main p, main li, main h1, main h2, main h3, main h4, main blockquote, p, li, h1, h2, h3, h4, blockquote, td, th, figcaption";
+  const BLOCK_TAGS = new Set([
+    "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
+    "FIGCAPTION", "FIGURE", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER",
+    "HR", "LI", "MAIN", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH",
+    "TR", "UL",
+  ]);
 
   let activeFindings = [];
   let popoverEl = null;
   let popoverHideTimer = null;
 
   function ensureStyles() {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
+    let style = document.getElementById(STYLE_ID);
+    if (!style) {
+      style = document.createElement("style");
+      style.id = STYLE_ID;
+      document.head.appendChild(style);
+    }
     style.textContent = `
       mark.hn-mark {
         color: inherit !important;
-        padding: 0 2px;
-        border-radius: 3px;
-        cursor: pointer;
-        transition: background-color 140ms ease, box-shadow 140ms ease;
+        padding: 1px 3px !important;
+        border-radius: 3px !important;
+        cursor: pointer !important;
+        box-decoration-break: clone !important;
+        -webkit-box-decoration-break: clone !important;
+        transition: background-color 140ms ease, box-shadow 140ms ease !important;
       }
       mark.hn-mark[data-hn-grade="robust"] {
-        background: rgba(16, 185, 129, 0.22) !important;
+        background: rgba(16, 185, 129, 0.28) !important;
         border-bottom: 2px solid #059669 !important;
       }
       mark.hn-mark[data-hn-grade="context-dependent"] {
-        background: rgba(245, 158, 11, 0.24) !important;
+        background: rgba(245, 158, 11, 0.30) !important;
         border-bottom: 2px solid #d97706 !important;
       }
       mark.hn-mark[data-hn-grade="contested-or-failed"] {
-        background: rgba(225, 29, 72, 0.22) !important;
+        background: rgba(225, 29, 72, 0.28) !important;
         border-bottom: 2px solid #e11d48 !important;
       }
       mark.hn-mark.hn-pulse {
-        box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.45) !important;
+        box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.45) !important;
       }
       sup.hn-ref-pill {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
         font-family: ui-sans-serif, system-ui, -apple-system, sans-serif !important;
         font-size: 10px !important;
         font-weight: 700 !important;
@@ -77,26 +95,27 @@
         cursor: pointer !important;
         user-select: none !important;
         text-decoration: none !important;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
       }
       sup.hn-ref-pill[data-hn-grade="robust"] { background: #059669 !important; }
       sup.hn-ref-pill[data-hn-grade="context-dependent"] { background: #d97706 !important; }
       sup.hn-ref-pill[data-hn-grade="contested-or-failed"] { background: #e11d48 !important; }
       #${POPOVER_ID} {
-        position: fixed;
-        z-index: 2147483647;
-        width: 320px;
-        max-width: calc(100vw - 24px);
-        background: #ffffff;
-        color: #0f172a;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
-        padding: 12px 14px;
-        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-        font-size: 13px;
-        line-height: 1.45;
+        position: fixed !important;
+        z-index: 2147483647 !important;
+        width: 330px !important;
+        max-width: calc(100vw - 24px) !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 10px !important;
+        box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22) !important;
+        padding: 12px 14px !important;
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif !important;
+        font-size: 13px !important;
+        line-height: 1.45 !important;
         display: none;
-        text-align: left;
+        text-align: left !important;
       }
       #${POPOVER_ID} .hn-pop-head {
         display: flex;
@@ -153,11 +172,12 @@
         cursor: pointer;
       }
     `;
-    document.head.appendChild(style);
   }
 
   function ensurePopover() {
     if (popoverEl && document.body.contains(popoverEl)) return popoverEl;
+    const existing = document.getElementById(POPOVER_ID);
+    if (existing) existing.remove();
     popoverEl = document.createElement("div");
     popoverEl.id = POPOVER_ID;
     popoverEl.setAttribute("role", "tooltip");
@@ -173,7 +193,7 @@
     if (popoverHideTimer) clearTimeout(popoverHideTimer);
     popoverHideTimer = setTimeout(() => {
       if (popoverEl) popoverEl.style.display = "none";
-    }, 180);
+    }, 200);
   }
 
   function showPopover(anchorEl, index) {
@@ -206,14 +226,14 @@
     if (finding.primary_citation) {
       const cite = document.createElement("div");
       cite.className = "hn-pop-cite";
-      cite.textContent = finding.primary_citation;
+      cite.textContent = finding.primary_citation.replace(/\s*https?:\/\/doi\.org\/\S+/i, "");
       if (finding.primary_doi) {
         cite.appendChild(document.createTextNode(" "));
         const link = document.createElement("a");
         link.href = `https://doi.org/${finding.primary_doi}`;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = "DOI ↗";
+        link.textContent = `doi:${finding.primary_doi} ↗`;
         cite.appendChild(link);
       }
       pop.appendChild(cite);
@@ -224,7 +244,7 @@
     const btn = document.createElement("button");
     btn.className = "hn-pop-btn";
     btn.type = "button";
-    btn.textContent = "View full card in Side Panel";
+    btn.textContent = "Focus card in Side Panel";
     btn.addEventListener("click", () => {
       chrome.runtime.sendMessage({ type: "HN_PAGE_HIGHLIGHT_CLICKED", index }).catch(() => {});
       pop.style.display = "none";
@@ -260,8 +280,6 @@
     activeFindings = [];
   }
 
-  // Normalize punctuation & whitespace while recording each normalized char's
-  // exact source { node, offset } so highlights work across inline elements.
   function normalizeChar(ch) {
     if (ch === "\u2018" || ch === "\u2019" || ch === "\u2032") return "'";
     if (ch === "\u201C" || ch === "\u201D" || ch === "\u2033") return '"';
@@ -288,19 +306,44 @@
     return out.trim();
   }
 
-  function collectTextNodes(root) {
+  function isElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el === document.body || el === document.documentElement) return true;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === "none" || style.visibility === "hidden") return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0;
+  }
+
+  function nearestBlockAncestor(node) {
+    let el = node.parentElement;
+    while (el && el !== document.body) {
+      if (BLOCK_TAGS.has(el.tagName)) return el;
+      el = el.parentElement;
+    }
+    return document.body;
+  }
+
+  function collectVisibleTextNodes(root) {
     const nodes = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
         let p = node.parentElement;
         while (p && p !== root.parentElement) {
-          if (SKIP_TAGS.has(p.tagName) || p.id === POPOVER_ID || p.classList?.contains("hn-ref-pill")) {
+          if (
+            SKIP_TAGS.has(p.tagName) ||
+            p.id === POPOVER_ID ||
+            p.classList?.contains("hn-ref-pill") ||
+            p.classList?.contains("hn-mark")
+          ) {
             return NodeFilter.FILTER_REJECT;
           }
           p = p.parentElement;
         }
-        return NodeFilter.FILTER_ACCEPT;
+        return isElementVisible(node.parentElement)
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
       },
     });
     let n;
@@ -308,13 +351,28 @@
     return nodes;
   }
 
-  function buildBlockIndex(block) {
-    const textNodes = collectTextNodes(block);
+  /**
+   * Builds TWO synchronized indexes over all visible text nodes in `root`:
+   * 1. `norm` + `normMap`: whitespace/quote normalized text (NO fake spaces between inline tags!)
+   * 2. `words`: array of `{ word, startNorm, endNorm }` for punctuation-insensitive & fuzzy matching
+   */
+  function buildDocumentIndex(root) {
+    const textNodes = collectVisibleTextNodes(root);
     let norm = "";
     const map = [];
     let prevSpace = true;
+    let prevBlock = null;
 
     for (const node of textNodes) {
+      const block = nearestBlockAncestor(node);
+      // Insert a separating space ONLY when crossing into a new block element.
+      if (prevBlock && block !== prevBlock && !prevSpace) {
+        norm += " ";
+        map.push(null);
+        prevSpace = true;
+      }
+      prevBlock = block;
+
       const val = node.nodeValue;
       for (let i = 0; i < val.length; i++) {
         const c = normalizeChar(val[i]);
@@ -330,21 +388,149 @@
           prevSpace = false;
         }
       }
-      if (!prevSpace) {
-        norm += " ";
-        map.push({ node, offset: Math.max(0, val.length - 1) });
-        prevSpace = true;
-      }
     }
-    return { norm: norm.trimEnd(), map };
+
+    // Build alphanumeric word list referencing exact positions in `norm` / `map`
+    const words = [];
+    const wordRx = /[a-z0-9]+/g;
+    let m;
+    while ((m = wordRx.exec(norm))) {
+      words.push({
+        word: m[0],
+        start: m.index,
+        end: m.index + m[0].length,
+      });
+    }
+
+    return { norm, map, words };
   }
 
-  function wrapMatch(map, startIdx, endIdx, findingIndex, grade) {
-    // Group contiguous characters belonging to the same text node.
+  function tokenizeWords(str) {
+    return (normalizeString(str).match(/[a-z0-9]+/g) || []);
+  }
+
+  /**
+   * 4-tier resilient quote locator returning `{ start, end }` in `docIndex.norm`:
+   * Tier 1: Exact normalized substring
+   * Tier 2: Exact punctuation-insensitive word sequence
+   * Tier 3: Longest exact sub-sequence (5+ words) if model ellipsized/trimmed quote
+   * Tier 4: Best sliding word-overlap window (>= 55% content-word overlap)
+   */
+  function findQuoteRange(rawQuote, docIndex) {
+    const cleaned = String(rawQuote || "")
+      .replace(/^[>"'\u201C\u2018\s]+|[>"'\u201D\u2019\s]+$/g, "")
+      .trim();
+    const target = normalizeString(cleaned);
+    if (target.length < 6) return null;
+
+    // Tier 1: Exact normalized substring
+    const exactPos = docIndex.norm.indexOf(target);
+    if (exactPos !== -1) {
+      return { start: exactPos, end: exactPos + target.length };
+    }
+
+    const qWords = tokenizeWords(cleaned);
+    const dWords = docIndex.words;
+    if (qWords.length === 0 || dWords.length === 0) return null;
+
+    // Helper: find contiguous exact word sequence `needle` in `dWords`
+    const findWordSeq = (needle) => {
+      if (needle.length === 0 || needle.length > dWords.length) return null;
+      const first = needle[0];
+      for (let i = 0; i <= dWords.length - needle.length; i++) {
+        if (dWords[i].word !== first) continue;
+        let ok = true;
+        for (let j = 1; j < needle.length; j++) {
+          if (dWords[i + j].word !== needle[j]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          return {
+            start: dWords[i].start,
+            end: dWords[i + needle.length - 1].end,
+          };
+        }
+      }
+      return null;
+    };
+
+    // Tier 2: Exact word sequence (ignores curly quotes, em-dashes, commas, periods)
+    const exactWordMatch = findWordSeq(qWords);
+    if (exactWordMatch) return exactWordMatch;
+
+    // Tier 3: Prefix / suffix / ellipsis-split contiguous anchor (down to 4 words)
+    if (qWords.length >= 5) {
+      const tryLengths = [
+        Math.min(12, qWords.length - 1),
+        8,
+        6,
+        5,
+        4,
+      ].filter((n, idx, arr) => n >= 4 && n < qWords.length && arr.indexOf(n) === idx);
+
+      for (const len of tryLengths) {
+        // Try prefix, middle, and suffix slices
+        const starts = [0, Math.floor((qWords.length - len) / 2), qWords.length - len];
+        for (const s of starts) {
+          const hit = findWordSeq(qWords.slice(s, s + len));
+          if (hit) return hit;
+        }
+      }
+    }
+
+    // Tier 4: Best sliding window overlap for minor model paraphrasing
+    const STOP = new Set([
+      "the", "and", "for", "that", "this", "with", "from", "are", "was", "were",
+      "have", "has", "had", "not", "but", "you", "your", "our", "its", "can",
+      "will", "all", "one", "out", "into", "about", "more", "than", "just",
+    ]);
+    const contentQ = qWords.filter((w) => w.length >= 3 && !STOP.has(w));
+    const targetSet = new Set(contentQ.length >= 3 ? contentQ : qWords);
+    if (targetSet.size < 3) return null;
+
+    const winSize = Math.min(dWords.length, Math.max(qWords.length, 8));
+    let bestScore = 0;
+    let bestStart = -1;
+    let bestEnd = -1;
+
+    for (let i = 0; i <= dWords.length - winSize; i++) {
+      let hits = 0;
+      const seen = new Set();
+      for (let j = i; j < i + winSize; j++) {
+        const w = dWords[j].word;
+        if (targetSet.has(w) && !seen.has(w)) {
+          seen.add(w);
+          hits++;
+        }
+      }
+      const score = hits / targetSet.size;
+      if (score > bestScore) {
+        bestScore = score;
+        bestStart = i;
+        bestEnd = i + winSize - 1;
+      }
+    }
+
+    if (bestScore >= 0.55 && bestStart !== -1) {
+      return {
+        start: dWords[bestStart].start,
+        end: dWords[bestEnd].end,
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * Safely wraps each text-node slice using `splitText()` (never throws on complex ranges).
+   */
+  function wrapRange(map, startIdx, endIdx, findingIndex, grade) {
     const segments = [];
     for (let i = startIdx; i < endIdx; i++) {
       const entry = map[i];
-      if (!entry) continue;
+      if (!entry || !entry.node) continue;
       const last = segments[segments.length - 1];
       if (last && last.node === entry.node && entry.offset >= last.end) {
         last.end = entry.offset + 1;
@@ -356,36 +542,38 @@
     let lastMark = null;
     for (let s = segments.length - 1; s >= 0; s--) {
       const seg = segments[s];
-      if (!seg.node.parentNode) continue;
-      const maxLen = seg.node.nodeValue.length;
-      const start = Math.max(0, Math.min(seg.start, maxLen));
-      const end = Math.max(start, Math.min(seg.end, maxLen));
-      if (start === end) continue;
-
-      const range = document.createRange();
-      range.setStart(seg.node, start);
-      range.setEnd(seg.node, end);
-
-      const mark = document.createElement("mark");
-      mark.className = "hn-mark";
-      mark.dataset.hnIndex = String(findingIndex);
-      mark.dataset.hnGrade = grade;
-      mark.setAttribute("tabindex", "0");
-      mark.addEventListener("mouseenter", () => showPopover(mark, findingIndex));
-      mark.addEventListener("mouseleave", scheduleHidePopover);
-      mark.addEventListener("click", (e) => {
-        e.stopPropagation();
-        showPopover(mark, findingIndex);
-        chrome.runtime
-          .sendMessage({ type: "HN_PAGE_HIGHLIGHT_CLICKED", index: findingIndex })
-          .catch(() => {});
-      });
+      const node = seg.node;
+      if (!node || !node.parentNode) continue;
+      const len = node.nodeValue.length;
+      const start = Math.max(0, Math.min(seg.start, len));
+      const end = Math.max(start, Math.min(seg.end, len));
+      if (start >= end) continue;
 
       try {
-        range.surroundContents(mark);
+        let targetNode = node;
+        if (end < len) targetNode.splitText(end);
+        if (start > 0) targetNode = targetNode.splitText(start);
+
+        const mark = document.createElement("mark");
+        mark.className = "hn-mark";
+        mark.dataset.hnIndex = String(findingIndex);
+        mark.dataset.hnGrade = grade;
+        mark.setAttribute("tabindex", "0");
+        mark.addEventListener("mouseenter", () => showPopover(mark, findingIndex));
+        mark.addEventListener("mouseleave", scheduleHidePopover);
+        mark.addEventListener("click", (e) => {
+          e.stopPropagation();
+          showPopover(mark, findingIndex);
+          chrome.runtime
+            .sendMessage({ type: "HN_PAGE_HIGHLIGHT_CLICKED", index: findingIndex })
+            .catch(() => {});
+        });
+
+        targetNode.parentNode.insertBefore(mark, targetNode);
+        mark.appendChild(targetNode);
         if (s === segments.length - 1) lastMark = mark;
-      } catch {
-        // Fallback if partial node split failed
+      } catch (err) {
+        console.warn("[human-nature] Segment wrap skipped:", err);
       }
     }
 
@@ -417,53 +605,51 @@
     ensureStyles();
     activeFindings = Array.isArray(findings) ? findings : [];
 
-    const container =
+    const matchedIndices = [];
+    const primaryRoot =
       document.querySelector("article") ||
       document.querySelector("main") ||
+      document.querySelector('[role="main"]') ||
       document.body;
-    const rawBlocks = Array.from(container.querySelectorAll(BLOCK_SELECTOR));
-    const blocks = rawBlocks.length > 0 ? rawBlocks : [container];
 
-    const matchedIndices = [];
-
+    // Re-index cleanly before each finding because splitText mutates text nodes.
     activeFindings.forEach((finding, idx) => {
-      const rawQuote = (finding.quote || "").replace(/^[>"'\u201C\s]+|[>"'\u201D\s]+$/g, "");
-      const target = normalizeString(rawQuote);
-      if (target.length < 8) return;
-
-      // Try full quote first, then fallback to a crisp 70-char prefix if truncated/ellipsized.
-      const candidates = [target];
-      if (target.includes("...")) {
-        const parts = target.split("...").map((p) => p.trim()).filter((p) => p.length >= 16);
-        candidates.push(...parts);
-      } else if (target.length > 90) {
-        candidates.push(target.slice(0, 75).trim());
-      }
-
-      let found = false;
-      for (const cand of candidates) {
-        if (found) break;
-        for (const block of blocks) {
-          if (!block.isConnected || block.offsetParent === null) continue;
-          const { norm, map } = buildBlockIndex(block);
-          const pos = norm.indexOf(cand);
-          if (pos !== -1) {
-            const ok = wrapMatch(
-              map,
-              pos,
-              pos + cand.length,
-              idx,
-              finding.evidence_grade || "context-dependent"
-            );
-            if (ok) {
-              matchedIndices.push(idx);
-              found = true;
-              break;
-            }
+      const roots =
+        primaryRoot === document.body ? [document.body] : [primaryRoot, document.body];
+      let matched = false;
+      for (const root of roots) {
+        const docIndex = buildDocumentIndex(root);
+        const range = findQuoteRange(finding.quote, docIndex);
+        if (range) {
+          const ok = wrapRange(
+            docIndex.map,
+            range.start,
+            range.end,
+            idx,
+            finding.evidence_grade || "context-dependent"
+          );
+          if (ok) {
+            matchedIndices.push(idx);
+            matched = true;
+            break;
           }
         }
       }
+      if (!matched) {
+        console.info(`[human-nature] Could not locate quote #${idx + 1} in DOM:`, finding.quote);
+      }
     });
+
+    // Gently scroll the first highlight into view if none are currently visible.
+    if (matchedIndices.length > 0) {
+      const firstMark = document.querySelector(`mark.hn-mark[data-hn-index="${matchedIndices[0]}"]`);
+      if (firstMark) {
+        const rect = firstMark.getBoundingClientRect();
+        if (rect.top < 0 || rect.bottom > window.innerHeight) {
+          firstMark.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+    }
 
     return { matchedCount: matchedIndices.length, matchedIndices };
   }
@@ -492,9 +678,9 @@
     const blocks = Array.from(
       root.querySelectorAll("h1, h2, h3, h4, p, li, blockquote, figcaption")
     ).filter((el) => {
-      if (el.closest("nav, footer, header, aside, script, style, noscript")) return false;
+      if (el.closest("nav, footer, aside, script, style, noscript")) return false;
       if (el.id === POPOVER_ID || el.closest(`#${POPOVER_ID}`)) return false;
-      return el.offsetParent !== null;
+      return isElementVisible(el);
     });
 
     const seen = new Set();
@@ -520,7 +706,7 @@
     };
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  function handleMessage(msg, _sender, sendResponse) {
     if (!msg || typeof msg.type !== "string") return;
     if (msg.type === "HN_EXTRACT") {
       sendResponse(extractPageContent());
@@ -539,5 +725,15 @@
       sendResponse(scrollToHighlight(msg.index));
       return true;
     }
-  });
+  }
+
+  chrome.runtime.onMessage.addListener(handleMessage);
+
+  window.__hnPageBridgeAlive = () => Boolean(chrome.runtime?.id);
+  window.__hnPageBridgeTeardown = () => {
+    try {
+      chrome.runtime.onMessage.removeListener(handleMessage);
+    } catch {}
+    clearHighlights();
+  };
 })();

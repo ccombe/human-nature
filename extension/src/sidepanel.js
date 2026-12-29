@@ -376,7 +376,9 @@ function renderResults(result, meta, highlightInfo) {
       locBtn.className = "btn btn-ghost btn-sm";
       locBtn.textContent = "Locate on page ↗";
       locBtn.addEventListener("click", () => {
-        sendToTab(activeTabId, { type: "HN_SCROLL_TO_HIGHLIGHT", index: idx }).catch(() => {});
+        sendToTab(activeTabId, { type: "HN_SCROLL_TO_HIGHLIGHT", index: idx }, meta?.url || "").catch(
+          (err) => console.warn("[human-nature] Scroll to highlight failed:", err)
+        );
       });
       qFoot.appendChild(locBtn);
       quoteBox.appendChild(qFoot);
@@ -636,8 +638,8 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
           { type: "HN_APPLY_HIGHLIGHTS", findings: result.findings },
           url
         );
-      } catch {
-        // Page might not permit script injection (e.g. chrome://)
+      } catch (hlErr) {
+        console.warn("[human-nature] Inline highlighting failed:", hlErr);
       }
     } else if (tabId && result.findings.length === 0) {
       sendToTab(tabId, { type: "HN_CLEAR_HIGHLIGHTS" }, url).catch(() => {});
