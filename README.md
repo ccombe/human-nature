@@ -57,10 +57,10 @@ This symlinks `skill/human-nature` into `~/.agents/skills/human-nature` (and lin
 1. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
 2. Click **Load unpacked** and select the [`extension/`](extension/) folder.
 3. Click the **human-nature** brain icon in your toolbar to open the Side Panel, click **Scan Page** to highlight matched quotes inline on the page with numbered reference pills (`[1]`) and citation popovers — or highlight any passage and right-click **Analyze selection with human-nature**.
-4. **Three ways to run analysis:**
+4. **Three ways to run analysis (on-device first):**
+   - **Chrome Built-in AI (Gemini Nano — zero API key, 100% on-device):** Automatically detected via Chrome's native `LanguageModel` Prompt API (with live status + one-click model download & setup guide right in the Side Panel).
    - **Offline Pre-Scan (zero setup):** Instant local scan against the 44-entry catalog + searchable Catalog Explorer.
-   - **Web AI Subscription Handoff (zero API key):** Open *"Use with Web AI subscription"* in the Side Panel → click **Copy Page Prompt** (or **Copy Selection Prompt**) → paste into Gemini, Claude.ai, or ChatGPT → paste the JSON reply back and click **Apply & Highlight Page** to highlight matches inline with verified DOIs.
-   - **BYOK Deep Scan (one-click):** Optionally add an OpenAI, Anthropic, Google Gemini, or local Ollama key in **Settings** (stored locally, never sent to a middleman server; see [`extension/PRIVACY.md`](extension/PRIVACY.md)).
+   - **BYOK Deep Scan (optional):** Plug in an OpenAI, Anthropic, Google Gemini, or local Ollama key in **Settings** (stored locally, never sent to a middleman server; see [`extension/PRIVACY.md`](extension/PRIVACY.md)).
 
 ### 4. Validate & rebuild the compiled catalog
 Whenever you add or edit an entry in `catalog/` or `myths/`:

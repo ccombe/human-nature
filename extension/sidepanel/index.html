@@ -49,27 +49,22 @@
             <button type="button" id="btn-clear-highlights" class="btn btn-ghost" title="Remove inline highlights from page">Clear</button>
           </div>
 
-          <details class="paste-drawer" id="web-handoff-drawer">
-            <summary>Use with Web AI subscription (Claude / Gemini / ChatGPT — no API key)</summary>
-            <p class="handoff-note">
-              1. Copy a ready-made prompt for this page or selection, paste it into your web AI chat, then 2. paste the JSON reply below to highlight matches inline with verified DOIs.
-            </p>
-            <div class="action-row">
-              <button type="button" id="btn-copy-page-prompt" class="btn btn-secondary btn-sm">Copy Page Prompt</button>
-              <button type="button" id="btn-copy-sel-prompt" class="btn btn-secondary btn-sm">Copy Selection Prompt</button>
+          <div id="chrome-ai-card" class="ai-status-card">
+            <div class="ai-status-row">
+              <span id="chrome-ai-dot" class="status-dot"></span>
+              <span id="chrome-ai-label" class="ai-status-label">Checking Chrome Built-in AI (Gemini Nano)...</span>
+              <button type="button" id="btn-chrome-ai-action" class="btn btn-secondary btn-sm hidden"></button>
             </div>
-            <div class="web-links-row">
-              <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer" class="web-chip">Gemini ↗</a>
-              <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" class="web-chip">Claude ↗</a>
-              <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" class="web-chip">ChatGPT ↗</a>
-            </div>
-            <textarea
-              id="handoff-json-input"
-              rows="4"
-              placeholder="Paste the JSON reply from Gemini, Claude, or ChatGPT here..."
-            ></textarea>
-            <button type="button" id="btn-apply-handoff" class="btn btn-primary btn-sm">Apply &amp; Highlight Page</button>
-          </details>
+            <details id="chrome-ai-setup" class="ai-setup-guide hidden">
+              <summary>How to enable Chrome Built-in AI (zero API key)</summary>
+              <ol class="setup-steps">
+                <li>Open <code>chrome://flags/#optimization-guide-on-device-model</code> → set to <strong>Enabled BypassPerfRequirement</strong>.</li>
+                <li>Open <code>chrome://flags/#prompt-api-for-gemini-nano</code> → set to <strong>Enabled</strong>.</li>
+                <li>Relaunch Chrome, then click <strong>Re-check</strong> (or visit <code>chrome://components</code> → update <em>Optimization Guide On Device Model</em>).</li>
+              </ol>
+              <button type="button" id="btn-chrome-ai-recheck" class="btn btn-secondary btn-sm">Re-check Availability</button>
+            </details>
+          </div>
 
           <details class="paste-drawer">
             <summary>Or paste text / draft directly</summary>
@@ -118,14 +113,16 @@
       <section id="view-settings" class="view">
         <form id="settings-form" class="settings-form">
           <p class="settings-intro">
-            <strong>Local-first &amp; BYOK:</strong> The offline pre-scanner and 44-entry catalog work with zero API key. Add a key below for deep context-aware coaching — keys stay in local browser storage and requests go directly to your chosen provider.
+            <strong>On-device first:</strong> Uses Chrome's built-in <strong>Gemini Nano</strong> automatically when available (zero API key, 100% private on-device), with optional BYOK API or local Ollama below.
           </p>
 
           <label class="field">
-            <span>Analysis Mode</span>
+            <span>Analysis Engine</span>
             <select id="set-engine-mode" class="input">
-              <option value="auto">Auto (Use BYOK LLM if configured, else Local Pre-Scan)</option>
-              <option value="local">Local Pre-Scan only (Offline, zero API calls)</option>
+              <option value="auto">Auto (BYOK API if set → Chrome Built-in AI → Offline Pre-Scan)</option>
+              <option value="chrome-ai">Chrome Built-in AI (Gemini Nano — On-Device)</option>
+              <option value="byok">BYOK API / Local Ollama</option>
+              <option value="local">Offline Pre-Scan only (Instant regex, zero LLM)</option>
             </select>
           </label>
 

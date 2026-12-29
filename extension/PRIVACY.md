@@ -6,7 +6,7 @@
 
 ## What Data Is Accessed — and When
 - **Strictly on-demand (`activeTab`):** The extension reads text from your active browser tab **only** when you explicitly click **Scan Page**, **Scan Selection**, or right-click and choose **Analyze selection/page with human-nature**. It never runs background scrapers or monitors your browsing history.
-- **Offline Pre-Scan Mode (default when no API key is configured):** All text analysis runs 100% locally inside your browser against the bundled open-source `catalog.json`. Zero bytes leave your device.
+- **Chrome Built-in On-Device AI (Gemini Nano) & Offline Pre-Scan:** All text analysis runs 100% locally inside your browser using Chrome's built-in `LanguageModel` API and the bundled open-source `catalog.json`. Zero bytes leave your device.
 - **Bring-Your-Own-Key (BYOK) LLM Mode (opt-in):** If you save an API key in Settings (OpenAI, Anthropic, Google Gemini, or a local Ollama/OpenAI-compatible endpoint), the extension sends only the text you chose to analyze directly from your browser over HTTPS (or localhost) to your selected provider. `human-nature` operates **no backend server** and never sees, logs, or stores your API key or page text.
 
 ## Storage

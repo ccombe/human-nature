@@ -2,12 +2,12 @@
 // Side Panel controller for human-nature MV3 extension.
 
 import { runLocalPreScan } from "./prescan.js";
+import { PROVIDER_DEFAULTS, runLLMAnalysis } from "./llm.js";
 import {
-  PROVIDER_DEFAULTS,
-  runLLMAnalysis,
-  buildWebHandoffPrompt,
-  hydrateAnalysisPayload,
-} from "./llm.js";
+  checkChromeAIAvailability,
+  prepareChromeAIModel,
+  runChromeAIAnalysis,
+} from "./chrome-ai.js";
 
 const DEFAULT_SETTINGS = {
   engineMode: "auto",
@@ -24,7 +24,7 @@ let currentLens = "decode";
 let lastResult = null;
 let lastMeta = null;
 let activeTabId = null;
-let handoffContext = null;
+let chromeAIState = { supported: false, status: "unavailable", reason: "" };
 
 // --- DOM helpers ---
 const $ = (sel) => document.querySelector(sel);
@@ -63,15 +63,71 @@ function setButtonsBusy(busy) {
   });
 }
 
+function resolveActiveEngine() {
+  const hasBYOK =
+    settings.provider === "custom" || Boolean((settings.apiKey || "").trim());
+
+  if (settings.engineMode === "local") return "local";
+  if (settings.engineMode === "chrome-ai") return "chrome-ai";
+  if (settings.engineMode === "byok") return "byok";
+
+  // Auto mode priority: explicit BYOK key -> Chrome Built-in AI (Gemini Nano) -> Local Pre-Scan
+  if (hasBYOK && settings.provider !== "custom") return "byok";
+  if (chromeAIState.status === "available" || chromeAIState.status === "downloadable") {
+    return "chrome-ai";
+  }
+  if (hasBYOK) return "byok";
+  return "local";
+}
+
 function updateEngineHint() {
   const el = $("#engine-hint");
   if (!el) return;
-  const hasLLM =
-    settings.engineMode === "auto" &&
-    (settings.provider === "custom" || Boolean(settings.apiKey));
-  el.textContent = hasLLM
-    ? `Active engine: ${settings.provider} (${settings.model}) · Inline page highlighting ${settings.highlightPage ? "ON" : "OFF"}`
-    : `Active engine: Offline Pre-Scan (zero API key) · Add a BYOK key in Settings for deep semantic coaching`;
+  const engine = resolveActiveEngine();
+  const hl = settings.highlightPage ? "ON" : "OFF";
+  if (engine === "chrome-ai") {
+    el.textContent = `Active engine: Chrome Built-in AI (Gemini Nano, on-device) · Inline highlights ${hl}`;
+  } else if (engine === "byok") {
+    el.textContent = `Active engine: ${settings.provider} (${settings.model}) · Inline highlights ${hl}`;
+  } else {
+    el.textContent = `Active engine: Offline Pre-Scan (enable Chrome Built-in AI above or add a key in Settings for deep semantic coaching)`;
+  }
+}
+
+function renderChromeAIStatus() {
+  const dot = $("#chrome-ai-dot");
+  const label = $("#chrome-ai-label");
+  const actionBtn = $("#btn-chrome-ai-action");
+  const setupEl = $("#chrome-ai-setup");
+  if (!dot || !label) return;
+
+  dot.className = "status-dot";
+  actionBtn.classList.add("hidden");
+  setupEl.classList.add("hidden");
+
+  if (chromeAIState.status === "available") {
+    dot.classList.add("ready");
+    label.textContent = "Chrome Built-in AI (Gemini Nano) · Ready on-device";
+  } else if (chromeAIState.status === "downloadable") {
+    dot.classList.add("download");
+    label.textContent = "Chrome Built-in AI (Gemini Nano) · Ready to download";
+    actionBtn.textContent = "Download";
+    actionBtn.disabled = false;
+    actionBtn.classList.remove("hidden");
+  } else if (chromeAIState.status === "downloading") {
+    dot.classList.add("download");
+    label.textContent = "Chrome Built-in AI · Downloading Gemini Nano...";
+  } else {
+    dot.classList.add("unavailable");
+    label.textContent = "Chrome Built-in AI · Not enabled yet";
+    setupEl.classList.remove("hidden");
+  }
+  updateEngineHint();
+}
+
+async function refreshChromeAIStatus() {
+  chromeAIState = await checkChromeAIAvailability();
+  renderChromeAIStatus();
 }
 
 // --- Active tab bridge ---
@@ -465,12 +521,12 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
 
   activeTabId = tabId;
   setButtonsBusy(true);
-  const useLLM =
-    settings.engineMode === "auto" &&
-    (settings.provider === "custom" || Boolean(settings.apiKey));
+  const engine = resolveActiveEngine();
 
   setStatus(
-    useLLM
+    engine === "chrome-ai"
+      ? "Analyzing on-device with Chrome Built-in AI (Gemini Nano)..."
+      : engine === "byok"
       ? `Analyzing with ${settings.provider} (${settings.model})...`
       : "Running offline pre-scan against 44 catalog entries..."
   );
@@ -479,7 +535,20 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
     const socratic = $("#opt-socratic").checked;
     const deepScan = $("#opt-deep").checked;
     let result;
-    if (useLLM) {
+    if (engine === "chrome-ai") {
+      result = await runChromeAIAnalysis({
+        text: cleanText,
+        title,
+        lens: currentLens,
+        socratic,
+        deepScan,
+        catalog,
+        onProgress: (pct) => {
+          setStatus(`Downloading Chrome Built-in AI (Gemini Nano): ${pct}%...`);
+        },
+      });
+      await refreshChromeAIStatus();
+    } else if (engine === "byok") {
       result = await runLLMAnalysis({
         text: cleanText,
         title,
@@ -590,132 +659,6 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
     }
     setStatus(
       `Could not read this page (${err?.message || "permission restricted"}). Try pasting the text below.`,
-      { isError: true }
-    );
-  }
-}
-
-async function copyWebPrompt(mode) {
-  try {
-    const tab = await getActiveTab();
-    if (!tab?.id) {
-      setStatus("No active tab found.", { isError: true });
-      return;
-    }
-    if (tab.url && /^(chrome|edge|about|chrome-extension):/i.test(tab.url)) {
-      setStatus("Browser internal pages cannot be read. Open an article first.", {
-        isError: true,
-      });
-      return;
-    }
-
-    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" }, tab.url);
-    const text =
-      mode === "selection"
-        ? (extracted?.selection || "").trim()
-        : (extracted?.text || "").trim();
-
-    if (text.length < 20) {
-      setStatus(
-        mode === "selection"
-          ? "Highlight a passage on the page first, then click Copy Selection Prompt."
-          : "Not enough readable text found on this page.",
-        { isError: true }
-      );
-      return;
-    }
-
-    const prompt = buildWebHandoffPrompt({
-      text,
-      title: extracted?.title || tab.title || "",
-      url: extracted?.url || tab.url || "",
-      lens: currentLens,
-      socratic: $("#opt-socratic").checked,
-      deepScan: $("#opt-deep").checked,
-      catalog,
-    });
-
-    await navigator.clipboard.writeText(prompt);
-    handoffContext = {
-      tabId: tab.id,
-      title: extracted?.title || tab.title || "",
-      url: extracted?.url || tab.url || "",
-    };
-    setStatus(
-      `Copied ${mode} prompt (${text.split(/\s+/).length} words). Paste into Gemini, Claude, or ChatGPT, then paste the JSON reply below.`
-    );
-  } catch (err) {
-    if (err?.needsOriginGrant) {
-      setStatus(
-        `Grant one-time access to ${err.hostname} to copy the page prompt:`,
-        {
-          isError: false,
-          actionLabel: `Allow ${err.hostname} & Copy Prompt`,
-          onAction: () => {
-            chrome.permissions
-              .request({ origins: err.needsOriginGrant })
-              .then((ok) => {
-                if (ok) copyWebPrompt(mode);
-                else setStatus("Permission was declined.", { isError: true });
-              })
-              .catch((e) => setStatus(e?.message || "Permission request failed.", { isError: true }));
-          },
-        }
-      );
-      return;
-    }
-    setStatus(`Could not copy prompt: ${err?.message || "unknown error"}`, {
-      isError: true,
-    });
-  }
-}
-
-async function applyWebHandoffResponse() {
-  const raw = ($("#handoff-json-input").value || "").trim();
-  if (!raw) {
-    setStatus("Paste the JSON response from your web AI chat first.", { isError: true });
-    return;
-  }
-
-  try {
-    const deepScan = $("#opt-deep").checked;
-    const result = hydrateAnalysisPayload(raw, catalog, {
-      engine: "web-ai-handoff",
-      deepScan,
-    });
-
-    const tab = await getActiveTab();
-    const targetTabId = handoffContext?.tabId || tab?.id || null;
-    activeTabId = targetTabId;
-
-    let highlightInfo = null;
-    const targetUrl = handoffContext?.url || tab?.url || "";
-    if (settings.highlightPage && targetTabId && result.findings.length > 0) {
-      try {
-        highlightInfo = await sendToTab(
-          targetTabId,
-          { type: "HN_APPLY_HIGHLIGHTS", findings: result.findings },
-          targetUrl
-        );
-      } catch {
-        // Active tab may have changed to a restricted page
-      }
-    } else if (targetTabId && result.findings.length === 0) {
-      sendToTab(targetTabId, { type: "HN_CLEAR_HIGHLIGHTS" }, targetUrl).catch(() => {});
-    }
-
-    setStatus("");
-    renderResults(
-      result,
-      {
-        title: handoffContext?.title || tab?.title || "Web AI Handoff",
-        url: handoffContext?.url || tab?.url || "",
-      },
-      highlightInfo
-    );
-  } catch (err) {
-    setStatus(
-      `Could not parse JSON reply (${err?.message || "invalid JSON"}). Make sure you copied the full JSON block.`,
       { isError: true }
     );
   }
@@ -895,6 +838,7 @@ async function init() {
   if (catalogTab) catalogTab.textContent = `Catalog (${catalog.counts.total})`;
 
   await loadSettings();
+  await refreshChromeAIStatus();
   renderCatalog();
 
   // Tabs
@@ -932,9 +876,22 @@ async function init() {
       shouldHighlight: false,
     });
   });
-  $("#btn-copy-page-prompt").addEventListener("click", () => copyWebPrompt("page"));
-  $("#btn-copy-sel-prompt").addEventListener("click", () => copyWebPrompt("selection"));
-  $("#btn-apply-handoff").addEventListener("click", applyWebHandoffResponse);
+  $("#btn-chrome-ai-action").addEventListener("click", async () => {
+    const btn = $("#btn-chrome-ai-action");
+    btn.disabled = true;
+    btn.textContent = "Starting...";
+    try {
+      chromeAIState = await prepareChromeAIModel((pct) => {
+        $("#chrome-ai-label").textContent = `Downloading Gemini Nano: ${pct}%`;
+        btn.textContent = `${pct}%`;
+      });
+      renderChromeAIStatus();
+    } catch (err) {
+      setStatus(err?.message || "Failed to download Gemini Nano.", { isError: true });
+      await refreshChromeAIStatus();
+    }
+  });
+  $("#btn-chrome-ai-recheck").addEventListener("click", refreshChromeAIStatus);
 
   // Catalog search & filter
   $("#catalog-search").addEventListener("input", renderCatalog);

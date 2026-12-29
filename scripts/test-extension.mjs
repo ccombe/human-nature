@@ -10,10 +10,13 @@ import { fileURLToPath } from "node:url";
 import { runLocalPreScan, hydrateFindingFromCatalog } from "../extension/src/prescan.js";
 import {
   extractJsonObject,
-  buildWebHandoffPrompt,
   hydrateAnalysisPayload,
   PROVIDER_DEFAULTS,
 } from "../extension/src/llm.js";
+import {
+  checkChromeAIAvailability,
+  runChromeAIAnalysis,
+} from "../extension/src/chrome-ai.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -102,27 +105,65 @@ const hydrated = hydrateFindingFromCatalog(
 assert.equal(hydrated.evidence_grade, "robust");
 assert.ok(hydrated.primary_doi, "Hydrated finding must pull verified DOI from catalog");
 
-// 7. Verify Web-AI handoff prompt & paste-back hydration (including filtering hallucinated IDs)
-const handoffPrompt = buildWebHandoffPrompt({
+// 7. Verify Chrome Built-in AI (Gemini Nano / LanguageModel) adapter with mock
+const unavail = await checkChromeAIAvailability();
+assert.equal(unavail.status, "unavailable", "Node runtime should report Chrome AI unavailable");
+
+let destroyed = false;
+let receivedConstraint = null;
+globalThis.LanguageModel = {
+  async availability() {
+    return "available";
+  },
+  async create() {
+    return {
+      inputQuota: 4096,
+      async prompt(_text, opts) {
+        receivedConstraint = opts?.responseConstraint;
+        return JSON.stringify({
+          genre: "Persuasive / Marketing / Opinion",
+          clean: false,
+          what_works_well: "",
+          synthesis: "Classic price anchoring.",
+          findings: [
+            {
+              id: "anchoring-and-adjustment",
+              quote: "Usually $499, today only $99 for life.",
+              cue: "Compare-at list price",
+              explanation: "Sets an arbitrary high initial reference anchor.",
+              counter_frame: "Evaluate whether the product is worth $99 on its own merits.",
+              socratic_question: "Would $99 feel attractive if $499 were never mentioned?",
+            },
+          ],
+        });
+      },
+      destroy() {
+        destroyed = true;
+      },
+    };
+  },
+};
+
+const avail = await checkChromeAIAvailability();
+assert.equal(avail.status, "available");
+const nanoRes = await runChromeAIAnalysis({
   text: "Usually $499, today only $99 for life.",
   title: "Promo Page",
-  url: "https://example.com/promo",
   lens: "decode",
-  socratic: false,
-  deepScan: false,
   catalog,
 });
-assert.ok(handoffPrompt.includes("anchoring-and-adjustment"), "Prompt must include catalog IDs");
-assert.ok(handoffPrompt.includes("Usually $499, today only $99"), "Prompt must include source text");
+assert.equal(nanoRes.engine, "chrome-ai:gemini-nano");
+assert.equal(nanoRes.findings.length, 1);
+assert.equal(nanoRes.findings[0].evidence_grade, "robust");
+assert.ok(nanoRes.findings[0].primary_doi, "Chrome AI output must hydrate verified DOI from catalog");
+assert.ok(receivedConstraint?.properties?.findings, "Must pass structured responseConstraint JSON schema");
+assert.equal(destroyed, true, "Must destroy LanguageModel session after completion");
+delete globalThis.LanguageModel;
 
-const noisyWebReply = `Sure! Here is your analysis:\n\`\`\`json\n{"genre":"Persuasive / Marketing / Opinion","clean":false,"synthesis":"Classic price anchoring.","findings":[{"id":"anchoring-and-adjustment","quote":"Usually $499, today only $99","cue":"Compare-at list price","explanation":"Sets a high initial reference anchor."},{"id":"hallucinated-fake-bias","quote":"Usually $499, today only $99"}]}\n\`\`\`\nHope that helps!`;
-const hydratedWeb = hydrateAnalysisPayload(noisyWebReply, catalog, { engine: "web-ai-handoff" });
-assert.equal(hydratedWeb.findings.length, 1, "Must discard hallucinated IDs not in catalog");
-assert.equal(hydratedWeb.findings[0].id, "anchoring-and-adjustment");
-assert.equal(hydratedWeb.findings[0].evidence_grade, "robust");
-assert.ok(hydratedWeb.findings[0].primary_doi, "Must hydrate verified DOI from catalog");
-
-// 8. Verify provider defaults exist
+// 8. Verify provider defaults & hallucination filtering
+const noisyReply = `{"genre":"Essay","clean":false,"findings":[{"id":"anchoring-and-adjustment","quote":"Usually $499, today only $99"},{"id":"hallucinated-fake-bias","quote":"Usually $499, today only $99"}]}`;
+const filtered = hydrateAnalysisPayload(noisyReply, catalog);
+assert.equal(filtered.findings.length, 1, "Must discard hallucinated IDs not in catalog");
 assert.ok(PROVIDER_DEFAULTS.openai && PROVIDER_DEFAULTS.anthropic && PROVIDER_DEFAULTS.gemini && PROVIDER_DEFAULTS.custom);
 
 console.log("All Phase 2 extension checks passed (8/8 suites).");
