@@ -160,10 +160,11 @@ assert.ok(receivedConstraint?.properties?.findings, "Must pass structured respon
 assert.equal(destroyed, true, "Must destroy LanguageModel session after completion");
 delete globalThis.LanguageModel;
 
-// 8. Verify provider defaults & hallucination filtering
-const noisyReply = `{"genre":"Essay","clean":false,"findings":[{"id":"anchoring-and-adjustment","quote":"Usually $499, today only $99"},{"id":"hallucinated-fake-bias","quote":"Usually $499, today only $99"}]}`;
+// 8. Verify fuzzy ID resolution (human names/aliases from Gemini Nano) & hallucination filtering
+const noisyReply = `{"genre":"Essay","clean":false,"findings":[{"id":"Anchoring Bias","quote":"Usually $499, today only $99"},{"id":"hallucinated-fake-bias","quote":"Usually $499, today only $99"}]}`;
 const filtered = hydrateAnalysisPayload(noisyReply, catalog);
-assert.equal(filtered.findings.length, 1, "Must discard hallucinated IDs not in catalog");
+assert.equal(filtered.findings.length, 1, "Must resolve alias and discard hallucinated IDs");
+assert.equal(filtered.findings[0].id, "anchoring-and-adjustment");
 assert.ok(PROVIDER_DEFAULTS.openai && PROVIDER_DEFAULTS.anthropic && PROVIDER_DEFAULTS.gemini && PROVIDER_DEFAULTS.custom);
 
 console.log("All Phase 2 extension checks passed (8/8 suites).");

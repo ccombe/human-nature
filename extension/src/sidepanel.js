@@ -24,6 +24,7 @@ let currentLens = "decode";
 let lastResult = null;
 let lastMeta = null;
 let activeTabId = null;
+let activeAbortController = null;
 let chromeAIState = { supported: false, status: "unavailable", reason: "" };
 
 // --- DOM helpers ---
@@ -310,7 +311,23 @@ function renderResults(result, meta, highlightInfo) {
         ? "No myth citations or regex-level framing cues fired locally. Add a BYOK API key in Settings for full semantic analysis."
         : "The text looks well-calibrated for its genre without major cognitive distortion signals.";
     cleanBox.append(t, c);
+    if (result.rawOutput) {
+      const dbg = document.createElement("details");
+      dbg.className = "sources-details";
+      dbg.style.textAlign = "left";
+      const s = document.createElement("summary");
+      s.textContent = "Inspect raw model output";
+      const pre = document.createElement("pre");
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.fontSize = "10.5px";
+      pre.style.maxHeight = "160px";
+      pre.style.overflow = "auto";
+      pre.textContent = result.rawOutput;
+      dbg.append(s, pre);
+      cleanBox.appendChild(dbg);
+    }
     container.appendChild(cleanBox);
+    container.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
 
@@ -496,6 +513,8 @@ function renderResults(result, meta, highlightInfo) {
     card.appendChild(revealWrap);
     container.appendChild(card);
   });
+
+  container.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function focusCard(index) {
@@ -520,16 +539,53 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
   }
 
   activeTabId = tabId;
+  if (activeAbortController) {
+    try {
+      activeAbortController.abort();
+    } catch {}
+  }
+  activeAbortController = new AbortController();
   setButtonsBusy(true);
   const engine = resolveActiveEngine();
 
-  setStatus(
+  const showProgress = (msg) => {
+    setStatus(msg, {
+      isError: false,
+      actionLabel: engine === "chrome-ai" ? "Cancel" : "",
+      onAction:
+        engine === "chrome-ai"
+          ? () => activeAbortController?.abort(new Error("Analysis cancelled."))
+          : null,
+    });
+  };
+
+  showProgress(
     engine === "chrome-ai"
-      ? "Analyzing on-device with Chrome Built-in AI (Gemini Nano)..."
+      ? "Starting Chrome Built-in AI (Gemini Nano)..."
       : engine === "byok"
       ? `Analyzing with ${settings.provider} (${settings.model})...`
       : "Running offline pre-scan against 44 catalog entries..."
   );
+
+  // Immediately clear the previous state in #results-container so progress is visible.
+  const resultsEl = $("#results-container");
+  resultsEl.textContent = "";
+  const loadingBox = document.createElement("div");
+  loadingBox.className = "empty-state";
+  const lt = document.createElement("p");
+  lt.className = "empty-title";
+  lt.textContent =
+    engine === "chrome-ai"
+      ? "Running Gemini Nano on-device..."
+      : engine === "byok"
+      ? `Querying ${settings.provider}...`
+      : "Scanning locally...";
+  const lc = document.createElement("p");
+  lc.className = "empty-copy";
+  lc.id = "loading-live-msg";
+  lc.textContent = "Extracting findings and matching quotes to the 44-entry behavioral science catalog.";
+  loadingBox.append(lt, lc);
+  resultsEl.appendChild(loadingBox);
 
   try {
     const socratic = $("#opt-socratic").checked;
@@ -543,8 +599,17 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
         socratic,
         deepScan,
         catalog,
+        signal: activeAbortController.signal,
         onProgress: (pct) => {
-          setStatus(`Downloading Chrome Built-in AI (Gemini Nano): ${pct}%...`);
+          const m = `Downloading Chrome Built-in AI (Gemini Nano): ${pct}%...`;
+          showProgress(m);
+          const live = $("#loading-live-msg");
+          if (live) live.textContent = m;
+        },
+        onStage: (stageMsg) => {
+          showProgress(stageMsg);
+          const live = $("#loading-live-msg");
+          if (live) live.textContent = stageMsg;
         },
       });
       await refreshChromeAIStatus();
@@ -578,11 +643,31 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
       sendToTab(tabId, { type: "HN_CLEAR_HIGHLIGHTS" }, url).catch(() => {});
     }
 
-    setStatus("");
+    setStatus(
+      result.findings.length === 0
+        ? `Done (${result.engine}) — no strong bias signals found.`
+        : `Done (${result.engine}) — ${result.findings.length} finding${result.findings.length === 1 ? "" : "s"}${highlightInfo ? `, ${highlightInfo.matchedCount} highlighted on page` : ""}.`
+    );
     renderResults(result, { title, url }, highlightInfo);
   } catch (err) {
-    setStatus(err?.message || "Analysis failed.", { isError: true });
+    console.error("[human-nature] Analysis error:", err);
+    setStatus(err?.message || "Analysis failed.", {
+      isError: true,
+      actionLabel: engine === "chrome-ai" ? "Run Instant Offline Pre-Scan" : "",
+      onAction:
+        engine === "chrome-ai"
+          ? () => {
+              const fallback = runLocalPreScan(cleanText, catalog, {
+                maxFindings: $("#opt-deep").checked ? 8 : 5,
+              });
+              setStatus("Ran offline pre-scan fallback.");
+              renderResults(fallback, { title, url }, null);
+            }
+          : null,
+    });
+    resultsEl.textContent = "";
   } finally {
+    activeAbortController = null;
     setButtonsBusy(false);
   }
 }

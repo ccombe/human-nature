@@ -185,6 +185,39 @@ export function buildWebHandoffPrompt(opts) {
   return `${system}\n\n---\n\n${user}\n\nRespond with ONLY the JSON object (you may wrap it in a \`\`\`json code fence for easy copying).`;
 }
 
+function normalizeKey(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function resolveCatalogEntry(rawIdOrName, catalog) {
+  const raw = String(rawIdOrName || "").trim();
+  if (!raw) return null;
+  const exact = catalog.entries.find((e) => e.id === raw);
+  if (exact) return exact;
+
+  const norm = normalizeKey(raw);
+  if (!norm) return null;
+
+  for (const e of catalog.entries) {
+    if (normalizeKey(e.id) === norm || normalizeKey(e.name) === norm) return e;
+    if ((e.aliases || []).some((a) => normalizeKey(a) === norm)) return e;
+  }
+  for (const e of catalog.entries) {
+    const eName = normalizeKey(e.name);
+    if (eName.includes(norm) || norm.includes(eName)) return e;
+    if ((e.aliases || []).some((a) => {
+      const na = normalizeKey(a);
+      return na.length >= 6 && (na.includes(norm) || norm.includes(na));
+    })) {
+      return e;
+    }
+  }
+  return null;
+}
+
 export function hydrateAnalysisPayload(
   rawText,
   catalog,
@@ -193,16 +226,16 @@ export function hydrateAnalysisPayload(
   const parsed = extractJsonObject(rawText);
   const catalogById = new Map(catalog.entries.map((e) => [e.id, e]));
 
-  const findings = (Array.isArray(parsed.findings) ? parsed.findings : [])
-    .filter(
-      (f) =>
-        f &&
-        catalogById.has(f.id) &&
-        typeof f.quote === "string" &&
-        f.quote.trim().length >= 8
-    )
-    .slice(0, deepScan ? 8 : 5)
-    .map((f) => hydrateFindingFromCatalog(f, catalogById));
+  const seenIds = new Set();
+  const findings = [];
+  for (const f of Array.isArray(parsed.findings) ? parsed.findings : []) {
+    if (!f || typeof f.quote !== "string" || f.quote.trim().length < 6) continue;
+    const matched = resolveCatalogEntry(f.id || f.name, catalog);
+    if (!matched || seenIds.has(matched.id)) continue;
+    seenIds.add(matched.id);
+    findings.push(hydrateFindingFromCatalog({ ...f, id: matched.id }, catalogById));
+    if (findings.length >= (deepScan ? 8 : 5)) break;
+  }
 
   return {
     engine,
