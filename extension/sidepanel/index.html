@@ -49,6 +49,28 @@
             <button type="button" id="btn-clear-highlights" class="btn btn-ghost" title="Remove inline highlights from page">Clear</button>
           </div>
 
+          <details class="paste-drawer" id="web-handoff-drawer">
+            <summary>Use with Web AI subscription (Claude / Gemini / ChatGPT — no API key)</summary>
+            <p class="handoff-note">
+              1. Copy a ready-made prompt for this page or selection, paste it into your web AI chat, then 2. paste the JSON reply below to highlight matches inline with verified DOIs.
+            </p>
+            <div class="action-row">
+              <button type="button" id="btn-copy-page-prompt" class="btn btn-secondary btn-sm">Copy Page Prompt</button>
+              <button type="button" id="btn-copy-sel-prompt" class="btn btn-secondary btn-sm">Copy Selection Prompt</button>
+            </div>
+            <div class="web-links-row">
+              <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer" class="web-chip">Gemini ↗</a>
+              <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" class="web-chip">Claude ↗</a>
+              <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" class="web-chip">ChatGPT ↗</a>
+            </div>
+            <textarea
+              id="handoff-json-input"
+              rows="4"
+              placeholder="Paste the JSON reply from Gemini, Claude, or ChatGPT here..."
+            ></textarea>
+            <button type="button" id="btn-apply-handoff" class="btn btn-primary btn-sm">Apply &amp; Highlight Page</button>
+          </details>
+
           <details class="paste-drawer">
             <summary>Or paste text / draft directly</summary>
             <textarea

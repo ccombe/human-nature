@@ -8,7 +8,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runLocalPreScan, hydrateFindingFromCatalog } from "../extension/src/prescan.js";
-import { extractJsonObject, PROVIDER_DEFAULTS } from "../extension/src/llm.js";
+import {
+  extractJsonObject,
+  buildWebHandoffPrompt,
+  hydrateAnalysisPayload,
+  PROVIDER_DEFAULTS,
+} from "../extension/src/llm.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -93,7 +98,27 @@ const hydrated = hydrateFindingFromCatalog(
 assert.equal(hydrated.evidence_grade, "robust");
 assert.ok(hydrated.primary_doi, "Hydrated finding must pull verified DOI from catalog");
 
-// 7. Verify provider defaults exist
+// 7. Verify Web-AI handoff prompt & paste-back hydration (including filtering hallucinated IDs)
+const handoffPrompt = buildWebHandoffPrompt({
+  text: "Usually $499, today only $99 for life.",
+  title: "Promo Page",
+  url: "https://example.com/promo",
+  lens: "decode",
+  socratic: false,
+  deepScan: false,
+  catalog,
+});
+assert.ok(handoffPrompt.includes("anchoring-and-adjustment"), "Prompt must include catalog IDs");
+assert.ok(handoffPrompt.includes("Usually $499, today only $99"), "Prompt must include source text");
+
+const noisyWebReply = `Sure! Here is your analysis:\n\`\`\`json\n{"genre":"Persuasive / Marketing / Opinion","clean":false,"synthesis":"Classic price anchoring.","findings":[{"id":"anchoring-and-adjustment","quote":"Usually $499, today only $99","cue":"Compare-at list price","explanation":"Sets a high initial reference anchor."},{"id":"hallucinated-fake-bias","quote":"Usually $499, today only $99"}]}\n\`\`\`\nHope that helps!`;
+const hydratedWeb = hydrateAnalysisPayload(noisyWebReply, catalog, { engine: "web-ai-handoff" });
+assert.equal(hydratedWeb.findings.length, 1, "Must discard hallucinated IDs not in catalog");
+assert.equal(hydratedWeb.findings[0].id, "anchoring-and-adjustment");
+assert.equal(hydratedWeb.findings[0].evidence_grade, "robust");
+assert.ok(hydratedWeb.findings[0].primary_doi, "Must hydrate verified DOI from catalog");
+
+// 8. Verify provider defaults exist
 assert.ok(PROVIDER_DEFAULTS.openai && PROVIDER_DEFAULTS.anthropic && PROVIDER_DEFAULTS.gemini && PROVIDER_DEFAULTS.custom);
 
-console.log("All Phase 2 extension checks passed (7/7 suites).");
+console.log("All Phase 2 extension checks passed (8/8 suites).");

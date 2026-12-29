@@ -2,7 +2,12 @@
 // Side Panel controller for human-nature MV3 extension.
 
 import { runLocalPreScan } from "./prescan.js";
-import { PROVIDER_DEFAULTS, runLLMAnalysis } from "./llm.js";
+import {
+  PROVIDER_DEFAULTS,
+  runLLMAnalysis,
+  buildWebHandoffPrompt,
+  hydrateAnalysisPayload,
+} from "./llm.js";
 
 const DEFAULT_SETTINGS = {
   engineMode: "auto",
@@ -19,6 +24,7 @@ let currentLens = "decode";
 let lastResult = null;
 let lastMeta = null;
 let activeTabId = null;
+let handoffContext = null;
 
 // --- DOM helpers ---
 const $ = (sel) => document.querySelector(sel);
@@ -509,6 +515,111 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
   }
 }
 
+async function copyWebPrompt(mode) {
+  try {
+    const tab = await getActiveTab();
+    if (!tab?.id) {
+      setStatus("No active tab found.", { isError: true });
+      return;
+    }
+    if (tab.url && /^(chrome|edge|about|chrome-extension):/i.test(tab.url)) {
+      setStatus("Browser internal pages cannot be read. Open an article first.", {
+        isError: true,
+      });
+      return;
+    }
+
+    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" });
+    const text =
+      mode === "selection"
+        ? (extracted?.selection || "").trim()
+        : (extracted?.text || "").trim();
+
+    if (text.length < 20) {
+      setStatus(
+        mode === "selection"
+          ? "Highlight a passage on the page first, then click Copy Selection Prompt."
+          : "Not enough readable text found on this page.",
+        { isError: true }
+      );
+      return;
+    }
+
+    const prompt = buildWebHandoffPrompt({
+      text,
+      title: extracted?.title || tab.title || "",
+      url: extracted?.url || tab.url || "",
+      lens: currentLens,
+      socratic: $("#opt-socratic").checked,
+      deepScan: $("#opt-deep").checked,
+      catalog,
+    });
+
+    await navigator.clipboard.writeText(prompt);
+    handoffContext = {
+      tabId: tab.id,
+      title: extracted?.title || tab.title || "",
+      url: extracted?.url || tab.url || "",
+    };
+    setStatus(
+      `Copied ${mode} prompt (${text.split(/\s+/).length} words). Paste into Gemini, Claude, or ChatGPT, then paste the JSON reply below.`
+    );
+  } catch (err) {
+    setStatus(`Could not copy prompt: ${err?.message || "unknown error"}`, {
+      isError: true,
+    });
+  }
+}
+
+async function applyWebHandoffResponse() {
+  const raw = ($("#handoff-json-input").value || "").trim();
+  if (!raw) {
+    setStatus("Paste the JSON response from your web AI chat first.", { isError: true });
+    return;
+  }
+
+  try {
+    const deepScan = $("#opt-deep").checked;
+    const result = hydrateAnalysisPayload(raw, catalog, {
+      engine: "web-ai-handoff",
+      deepScan,
+    });
+
+    const tab = await getActiveTab();
+    const targetTabId = handoffContext?.tabId || tab?.id || null;
+    activeTabId = targetTabId;
+
+    let highlightInfo = null;
+    if (settings.highlightPage && targetTabId && result.findings.length > 0) {
+      try {
+        highlightInfo = await sendToTab(targetTabId, {
+          type: "HN_APPLY_HIGHLIGHTS",
+          findings: result.findings,
+        });
+      } catch {
+        // Active tab may have changed to a restricted page
+      }
+    } else if (targetTabId && result.findings.length === 0) {
+      sendToTab(targetTabId, { type: "HN_CLEAR_HIGHLIGHTS" }).catch(() => {});
+    }
+
+    setStatus("");
+    renderResults(
+      result,
+      {
+        title: handoffContext?.title || tab?.title || "Web AI Handoff",
+        url: handoffContext?.url || tab?.url || "",
+      },
+      highlightInfo
+    );
+  } catch (err) {
+    setStatus(
+      `Could not parse JSON reply (${err?.message || "invalid JSON"}). Make sure you copied the full JSON block.`,
+      { isError: true }
+    );
+  }
+}
+
 // --- Catalog explorer ---
 let catalogFilter = "all";
 
@@ -720,6 +831,9 @@ async function init() {
       shouldHighlight: false,
     });
   });
+  $("#btn-copy-page-prompt").addEventListener("click", () => copyWebPrompt("page"));
+  $("#btn-copy-sel-prompt").addEventListener("click", () => copyWebPrompt("selection"));
+  $("#btn-apply-handoff").addEventListener("click", applyWebHandoffResponse);
 
   // Catalog search & filter
   $("#catalog-search").addEventListener("input", renderCatalog);

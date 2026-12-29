@@ -38,7 +38,7 @@ function buildCatalogDigest(catalog) {
     .join("\n");
 }
 
-function buildPrompts({ text, title, url, lens, socratic, deepScan, catalog }) {
+export function buildPrompts({ text, title, url, lens, socratic, deepScan, catalog }) {
   const cap = deepScan ? "up to 8" : "top 3 to 5";
   const lensGuide =
     lens === "debias"
@@ -180,6 +180,42 @@ async function callGemini({ endpoint, apiKey, model, system, user }) {
   return data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
 }
 
+export function buildWebHandoffPrompt(opts) {
+  const { system, user } = buildPrompts(opts);
+  return `${system}\n\n---\n\n${user}\n\nRespond with ONLY the JSON object (you may wrap it in a \`\`\`json code fence for easy copying).`;
+}
+
+export function hydrateAnalysisPayload(
+  rawText,
+  catalog,
+  { engine = "web-handoff", deepScan = false } = {}
+) {
+  const parsed = extractJsonObject(rawText);
+  const catalogById = new Map(catalog.entries.map((e) => [e.id, e]));
+
+  const findings = (Array.isArray(parsed.findings) ? parsed.findings : [])
+    .filter(
+      (f) =>
+        f &&
+        catalogById.has(f.id) &&
+        typeof f.quote === "string" &&
+        f.quote.trim().length >= 8
+    )
+    .slice(0, deepScan ? 8 : 5)
+    .map((f) => hydrateFindingFromCatalog(f, catalogById));
+
+  return {
+    engine,
+    genre: parsed.genre || "Article / Web Page",
+    clean: Boolean(parsed.clean) || findings.length === 0,
+    what_works_well: parsed.what_works_well || "",
+    synthesis:
+      parsed.synthesis ||
+      (findings.length === 0 ? "No strong bias signals found." : ""),
+    findings,
+  };
+}
+
 export async function runLLMAnalysis({
   text,
   title,
@@ -219,22 +255,8 @@ export async function runLLMAnalysis({
     rawContent = await callOpenAICompatible({ endpoint, apiKey, model, system, user });
   }
 
-  const parsed = extractJsonObject(rawContent);
-  const catalogById = new Map(catalog.entries.map((e) => [e.id, e]));
-
-  const findings = (Array.isArray(parsed.findings) ? parsed.findings : [])
-    .filter((f) => f && catalogById.has(f.id) && typeof f.quote === "string" && f.quote.trim().length >= 8)
-    .slice(0, deepScan ? 8 : 5)
-    .map((f) => hydrateFindingFromCatalog(f, catalogById));
-
-  return {
+  return hydrateAnalysisPayload(rawContent, catalog, {
     engine: `${provider}:${model}`,
-    genre: parsed.genre || "Article / Web Page",
-    clean: Boolean(parsed.clean) || findings.length === 0,
-    what_works_well: parsed.what_works_well || "",
-    synthesis:
-      parsed.synthesis ||
-      (findings.length === 0 ? "No strong bias signals found." : ""),
-    findings,
-  };
+    deepScan,
+  });
 }
