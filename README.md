@@ -66,8 +66,8 @@ npm run build
 2. Click **Load unpacked** and select the compiled **`extension/dist/`** folder.
 3. Click the **human-nature** brain icon in your toolbar to open the Side Panel, click **Scan Page** to highlight matched quotes inline on the page with numbered reference pills (`[1]`) and citation popovers — or highlight any passage and right-click **Analyze selection with human-nature**.
 4. **Three ways to run analysis (on-device first):**
-   - **Chrome Built-in AI (Gemini Nano — zero API key, 100% on-device):** Automatically detected via Chrome's native `LanguageModel` Prompt API (with live status + one-click model download & setup guide right in the Side Panel).
-   - **Offline Pre-Scan (zero setup):** Instant local scan against the 44-entry catalog + searchable Catalog Explorer.
+   - **Chrome Built-in AI (Gemini Nano — zero API key, 100% on-device):** Automatically detected via Chrome's native `LanguageModel` Prompt API (with live status + one-click model download & copyable `chrome://flags` setup right in the Side Panel). If it isn't enabled in your Chrome yet, follow [`docs/chrome-built-in-ai-setup.md`](docs/chrome-built-in-ai-setup.md).
+   - **Offline Pre-Scan (zero setup):** Instant local scan against the 44-entry catalog + searchable Catalog Explorer (works in Chrome, Edge, Brave, and Arc).
    - **BYOK Deep Scan (optional):** Plug in an OpenAI, Anthropic, Google Gemini, or local Ollama key in **Settings** (stored locally, never sent to a middleman server; see [`extension/PRIVACY.md`](extension/PRIVACY.md)).
 
 ### 4. Type-check, validate, package & release

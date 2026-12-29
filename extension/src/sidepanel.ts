@@ -1189,6 +1189,19 @@ async function init(): Promise<void> {
     }
   });
   $("#btn-chrome-ai-recheck")?.addEventListener("click", refreshChromeAIStatus);
+  $("#btn-open-settings-alt")?.addEventListener("click", () => activateTab("settings"));
+  document.querySelectorAll<HTMLButtonElement>(".copy-flag-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const url = btn.dataset.copyUrl;
+      if (!url) return;
+      await navigator.clipboard.writeText(url);
+      const prev = btn.textContent;
+      btn.textContent = "Copied!";
+      setTimeout(() => {
+        btn.textContent = prev || "Copy";
+      }, 1400);
+    });
+  });
 
   $("#catalog-search")?.addEventListener("input", renderCatalog);
   document.querySelectorAll<HTMLButtonElement>("#catalog-filters .pill").forEach((pill) => {

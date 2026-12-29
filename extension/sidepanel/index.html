@@ -57,12 +57,33 @@
             </div>
             <details id="chrome-ai-setup" class="ai-setup-guide hidden">
               <summary>How to enable Chrome Built-in AI (zero API key)</summary>
+              <p class="setup-note">
+                Requires desktop <strong>Google Chrome 138+</strong> (not Edge/Brave/Incognito), ~22 GB free disk space, and a one-time ~1–2 GB model download. Copy &amp; paste these into a new Chrome tab:
+              </p>
               <ol class="setup-steps">
-                <li>Open <code>chrome://flags/#optimization-guide-on-device-model</code> → set to <strong>Enabled BypassPerfRequirement</strong>.</li>
-                <li>Open <code>chrome://flags/#prompt-api-for-gemini-nano</code> → set to <strong>Enabled</strong>.</li>
-                <li>Relaunch Chrome, then click <strong>Re-check</strong> (or visit <code>chrome://components</code> → update <em>Optimization Guide On Device Model</em>).</li>
+                <li>
+                  Set <code>chrome://flags/#optimization-guide-on-device-model</code>
+                  <button type="button" class="copy-flag-btn" data-copy-url="chrome://flags/#optimization-guide-on-device-model">Copy</button>
+                  → <strong>Enabled BypassPerfRequirement</strong>
+                </li>
+                <li>
+                  Set <code>chrome://flags/#prompt-api-for-gemini-nano</code>
+                  <button type="button" class="copy-flag-btn" data-copy-url="chrome://flags/#prompt-api-for-gemini-nano">Copy</button>
+                  → <strong>Enabled</strong>
+                </li>
+                <li><strong>Relaunch Chrome</strong> completely, then click <strong>Re-check</strong> below.</li>
+                <li>
+                  If still unavailable, check <code>chrome://components</code>
+                  <button type="button" class="copy-flag-btn" data-copy-url="chrome://components">Copy</button>
+                  (<em>Optimization Guide On Device Model</em>) or <code>chrome://on-device-internals</code>
+                  <button type="button" class="copy-flag-btn" data-copy-url="chrome://on-device-internals">Copy</button>.
+                </li>
               </ol>
-              <button type="button" id="btn-chrome-ai-recheck" class="btn btn-secondary btn-sm">Re-check Availability</button>
+              <div class="action-row">
+                <button type="button" id="btn-chrome-ai-recheck" class="btn btn-secondary btn-sm">Re-check Availability</button>
+                <button type="button" id="btn-open-settings-alt" class="btn btn-ghost btn-sm">Use API Key / Ollama</button>
+                <a href="https://github.com/ccombe/human-nature/blob/main/docs/chrome-built-in-ai-setup.md" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm setup-doc-link">Full Guide ↗</a>
+              </div>
             </details>
           </div>
 
@@ -114,6 +135,7 @@
         <form id="settings-form" class="settings-form">
           <p class="settings-intro">
             <strong>On-device first:</strong> Uses Chrome's built-in <strong>Gemini Nano</strong> automatically when available (zero API key, 100% private on-device), with optional BYOK API or local Ollama below.
+            <a href="https://github.com/ccombe/human-nature/blob/main/docs/chrome-built-in-ai-setup.md" target="_blank" rel="noopener noreferrer" class="inline-link">Gemini Nano setup &amp; troubleshooting ↗</a>
           </p>
 
           <label class="field">

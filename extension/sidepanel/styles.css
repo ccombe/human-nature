@@ -298,6 +298,45 @@ body {
   word-break: break-all;
 }
 
+.setup-note {
+  margin: 6px 0 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.copy-flag-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-left: 4px;
+  cursor: pointer;
+}
+
+.copy-flag-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.setup-doc-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.inline-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.inline-link:hover {
+  text-decoration: underline;
+}
+
 .status-banner {
   padding: 8px 10px;
   border-radius: 8px;

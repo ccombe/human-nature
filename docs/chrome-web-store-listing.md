@@ -45,6 +45,7 @@ WHAT HUMAN-NATURE DOES
 
 PRIVACY-FIRST & ON-DEVICE BY DEFAULT
 • Works with zero API key using Chrome Built-in AI (Gemini Nano / Prompt API) on-device plus an instant offline pre-scanner.
+• Need help enabling Chrome Built-in AI on desktop Chrome 138+? Step-by-step setup & troubleshooting guide (including chrome://flags, chrome://components, and chrome://on-device-internals) is built right into the Side Panel and documented at https://github.com/ccombe/human-nature/blob/main/docs/chrome-built-in-ai-setup.md.
 • Optional Bring-Your-Own-Key (BYOK) support for OpenAI, Anthropic (Claude), Google Gemini, or local Ollama — keys stay in local browser storage and requests go directly from your browser to your selected provider.
 • No backend server, no browsing history tracking, no ads, and no upfront <all_urls> permission.
 • 100% open source (MIT): https://github.com/ccombe/human-nature
