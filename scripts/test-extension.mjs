@@ -38,6 +38,10 @@ assert.ok(
   "Must NOT request <all_urls>"
 );
 assert.ok(
+  !(manifest.host_permissions || []).some((h) => h.startsWith("http://")),
+  "Static host_permissions should be HTTPS-only for smooth Chrome Web Store review"
+);
+assert.ok(
   (manifest.optional_host_permissions || []).includes("https://*/*"),
   "Must declare optional_host_permissions for per-site Side Panel fallback"
 );

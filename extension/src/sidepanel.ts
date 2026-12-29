@@ -1075,6 +1075,16 @@ async function saveSettings(): Promise<void> {
     apiKey: ($<HTMLInputElement>("#set-apikey")?.value ?? "").trim(),
     highlightPage: Boolean($<HTMLInputElement>("#set-highlight-page")?.checked),
   };
+
+  // For custom/local endpoints (e.g. Ollama on localhost), request narrow single-origin
+  // optional host permission right inside the user's Save click gesture.
+  if (settings.provider === "custom" && settings.endpoint) {
+    const customOrigin = getOriginPattern(settings.endpoint);
+    if (customOrigin && chrome.permissions?.request) {
+      await chrome.permissions.request({ origins: [customOrigin] }).catch(() => false);
+    }
+  }
+
   await chrome.storage.local.set({ hnSettings: settings });
   updateEngineHint();
   const saved = $("#settings-saved");

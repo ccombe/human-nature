@@ -8,5 +8,6 @@ Thumbs.db
 *.swp
 node_modules/
 
-# Compiled browser extension output (built via `npm run build`)
+# Compiled browser extension output (built via `npm run build` / `npm run package`)
 extension/dist/
+release/

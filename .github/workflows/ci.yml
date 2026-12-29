@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  verify:
+  verify-and-package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +16,11 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npm test
+      - run: npm run package
+      - name: Upload packaged extension (.zip)
+        uses: actions/upload-artifact@v4
+        with:
+          name: human-nature-extension
+          path: release/human-nature-v*.zip
+          if-no-files-found: error
+          retention-days: 14

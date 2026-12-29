@@ -1,0 +1,100 @@
+name: Release Extension
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish_to_cws:
+        description: "Upload & submit to Chrome Web Store (requires CHROME_* secrets)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Verify version alignment
+        id: ver
+        run: |
+          MANIFEST_VER=$(node -p "require('./extension/manifest.json').version")
+          PKG_VER=$(node -p "require('./package.json').version")
+          echo "version=$MANIFEST_VER" >> "$GITHUB_OUTPUT"
+          echo "zip_path=release/human-nature-v${MANIFEST_VER}.zip" >> "$GITHUB_OUTPUT"
+          if [ "$MANIFEST_VER" != "$PKG_VER" ]; then
+            echo "Version mismatch: manifest.json ($MANIFEST_VER) != package.json ($PKG_VER)"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            if [ "$TAG_VER" != "$MANIFEST_VER" ]; then
+              echo "Tag v${TAG_VER} does not match manifest.json version ${MANIFEST_VER}"
+              exit 1
+            fi
+          fi
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+
+      - name: Upload release zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: human-nature-v${{ steps.ver.outputs.version }}
+          path: ${{ steps.ver.outputs.zip_path }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: ${{ steps.ver.outputs.zip_path }}
+
+      - name: Publish to Chrome Web Store (when CHROME_* secrets are configured)
+        if: >-
+          (startsWith(github.ref, 'refs/tags/v') || inputs.publish_to_cws) &&
+          secrets.CHROME_EXTENSION_ID != '' &&
+          secrets.CHROME_CLIENT_ID != '' &&
+          secrets.CHROME_CLIENT_SECRET != '' &&
+          secrets.CHROME_REFRESH_TOKEN != ''
+        env:
+          CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          ZIP_PATH: ${{ steps.ver.outputs.zip_path }}
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -sS -X POST "https://oauth2.googleapis.com/token" \
+            -d "client_id=${CHROME_CLIENT_ID}" \
+            -d "client_secret=${CHROME_CLIENT_SECRET}" \
+            -d "refresh_token=${CHROME_REFRESH_TOKEN}" \
+            -d "grant_type=refresh_token" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); if (!d.access_token) { console.error(d); process.exit(1); } process.stdout.write(d.access_token);")
+
+          echo "Uploading ${ZIP_PATH} to Chrome Web Store item ${CHROME_EXTENSION_ID}..."
+          UPLOAD_RES=$(curl -sS -H "Authorization: Bearer ${TOKEN}" \
+            -H "x-goog-api-version: 2" \
+            -X PUT \
+            -T "${ZIP_PATH}" \
+            "https://www.googleapis.com/upload/chromewebstore/v1.1/items/${CHROME_EXTENSION_ID}")
+          echo "Upload response: ${UPLOAD_RES}"
+          echo "${UPLOAD_RES}" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); if (d.uploadState !== 'SUCCESS') process.exit(1);"
+
+          echo "Submitting item ${CHROME_EXTENSION_ID} for Chrome Web Store publish..."
+          PUB_RES=$(curl -sS -H "Authorization: Bearer ${TOKEN}" \
+            -H "x-goog-api-version: 2" \
+            -H "Content-Length: 0" \
+            -X POST \
+            "https://www.googleapis.com/chromewebstore/v1.1/items/${CHROME_EXTENSION_ID}/publish")
+          echo "Publish response: ${PUB_RES}"

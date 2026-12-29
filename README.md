@@ -70,12 +70,13 @@ npm run build
    - **Offline Pre-Scan (zero setup):** Instant local scan against the 44-entry catalog + searchable Catalog Explorer.
    - **BYOK Deep Scan (optional):** Plug in an OpenAI, Anthropic, Google Gemini, or local Ollama key in **Settings** (stored locally, never sent to a middleman server; see [`extension/PRIVACY.md`](extension/PRIVACY.md)).
 
-### 4. Type-check, validate & test
+### 4. Type-check, validate, package & release
 Whenever you add or edit catalog entries or extension TypeScript code:
 ```bash
-npm test
+npm test      # strict tsc --noEmit + catalog validation + build + 8/8 tests
+npm run package  # builds release/human-nature-v<version>.zip for Chrome Web Store / Edge Add-ons
 ```
-Runs `tsc --noEmit` (`strict` + `noUncheckedIndexedAccess`), validates all 44 catalog/myth entries, compiles `extension/dist/`, and runs the full test suite.
+GitHub Actions automatically runs `npm test` + `npm run package` on every push/PR ([`ci.yml`](.github/workflows/ci.yml)), and pushing a matching version tag (e.g. `git tag v0.1.0 && git push origin --tags`) publishes a GitHub Release with the `.zip` attached — plus optional automated Chrome Web Store submission once `CHROME_*` secrets are configured (see [`docs/chrome-web-store-listing.md`](docs/chrome-web-store-listing.md)).
 
 ## Roadmap
 
