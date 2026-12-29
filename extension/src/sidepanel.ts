@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Side Panel controller for human-nature MV3 extension.
+// Side Panel controller for human-nature MV3 extension (strict TypeScript).
 
 import { runLocalPreScan } from "./prescan.js";
 import { PROVIDER_DEFAULTS, runLLMAnalysis } from "./llm.js";
@@ -8,8 +8,22 @@ import {
   prepareChromeAIModel,
   runChromeAIAnalysis,
 } from "./chrome-ai.js";
+import type {
+  AnalysisResult,
+  ChromeAIAvailability,
+  CompiledCatalog,
+  EngineMode,
+  ExtensionSettings,
+  ExtractedPage,
+  HighlightResult,
+  Lens,
+  PageBridgeMessage,
+  PendingIntent,
+  ProviderId,
+  RuntimeBroadcastMessage,
+} from "./types.js";
 
-const DEFAULT_SETTINGS = {
+const DEFAULT_SETTINGS: ExtensionSettings = {
   engineMode: "auto",
   provider: "openai",
   model: PROVIDER_DEFAULTS.openai.model,
@@ -18,20 +32,40 @@ const DEFAULT_SETTINGS = {
   highlightPage: true,
 };
 
-let catalog = null;
-let settings = { ...DEFAULT_SETTINGS };
-let currentLens = "decode";
-let lastResult = null;
-let lastMeta = null;
-let activeTabId = null;
-let activeAbortController = null;
-let chromeAIState = { supported: false, status: "unavailable", reason: "" };
+interface OriginGrantError extends Error {
+  needsOriginGrant?: string[];
+  hostname?: string;
+}
 
-// --- DOM helpers ---
-const $ = (sel) => document.querySelector(sel);
+interface PageMeta {
+  title: string;
+  url: string;
+}
 
-function setStatus(msg, { isError = false, actionLabel = "", onAction = null } = {}) {
+let catalog: CompiledCatalog | null = null;
+let settings: ExtensionSettings = { ...DEFAULT_SETTINGS };
+let currentLens: Lens = "decode";
+let activeTabId: number | null = null;
+let activeAbortController: AbortController | null = null;
+let chromeAIState: ChromeAIAvailability = {
+  supported: false,
+  status: "unavailable",
+  reason: "",
+};
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string): T | null =>
+  document.querySelector<T>(sel);
+
+function setStatus(
+  msg: string,
+  {
+    isError = false,
+    actionLabel = "",
+    onAction = null,
+  }: { isError?: boolean; actionLabel?: string; onAction?: (() => void) | null } = {}
+): void {
   const el = $("#status-banner");
+  if (!el) return;
   if (!msg) {
     el.classList.add("hidden");
     el.classList.remove("error");
@@ -57,22 +91,21 @@ function setStatus(msg, { isError = false, actionLabel = "", onAction = null } =
   el.classList.toggle("error", isError);
 }
 
-function setButtonsBusy(busy) {
+function setButtonsBusy(busy: boolean): void {
   ["#btn-scan-page", "#btn-scan-selection", "#btn-scan-paste"].forEach((id) => {
-    const btn = $(id);
+    const btn = $<HTMLButtonElement>(id);
     if (btn) btn.disabled = busy;
   });
 }
 
-function resolveActiveEngine() {
+function resolveActiveEngine(): "chrome-ai" | "byok" | "local" {
   const hasBYOK =
-    settings.provider === "custom" || Boolean((settings.apiKey || "").trim());
+    settings.provider === "custom" || Boolean(settings.apiKey.trim());
 
   if (settings.engineMode === "local") return "local";
   if (settings.engineMode === "chrome-ai") return "chrome-ai";
   if (settings.engineMode === "byok") return "byok";
 
-  // Auto mode priority: explicit BYOK key -> Chrome Built-in AI (Gemini Nano) -> Local Pre-Scan
   if (hasBYOK && settings.provider !== "custom") return "byok";
   if (chromeAIState.status === "available" || chromeAIState.status === "downloadable") {
     return "chrome-ai";
@@ -81,7 +114,7 @@ function resolveActiveEngine() {
   return "local";
 }
 
-function updateEngineHint() {
+function updateEngineHint(): void {
   const el = $("#engine-hint");
   if (!el) return;
   const engine = resolveActiveEngine();
@@ -95,12 +128,12 @@ function updateEngineHint() {
   }
 }
 
-function renderChromeAIStatus() {
+function renderChromeAIStatus(): void {
   const dot = $("#chrome-ai-dot");
   const label = $("#chrome-ai-label");
-  const actionBtn = $("#btn-chrome-ai-action");
+  const actionBtn = $<HTMLButtonElement>("#btn-chrome-ai-action");
   const setupEl = $("#chrome-ai-setup");
-  if (!dot || !label) return;
+  if (!dot || !label || !actionBtn || !setupEl) return;
 
   dot.className = "status-dot";
   actionBtn.classList.add("hidden");
@@ -126,18 +159,18 @@ function renderChromeAIStatus() {
   updateEngineHint();
 }
 
-async function refreshChromeAIStatus() {
+async function refreshChromeAIStatus(): Promise<void> {
   chromeAIState = await checkChromeAIAvailability();
   renderChromeAIStatus();
 }
 
 // --- Active tab bridge ---
-async function getActiveTab() {
+async function getActiveTab(): Promise<chrome.tabs.Tab | null> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tab || null;
+  return tab ?? null;
 }
 
-function getOriginPattern(url) {
+function getOriginPattern(url: string): string | null {
   try {
     const u = new URL(url);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
@@ -147,14 +180,14 @@ function getOriginPattern(url) {
   }
 }
 
-function isHostPermissionError(err) {
-  const m = String(err?.message || err || "");
+function isHostPermissionError(err: unknown): boolean {
+  const m = String(err instanceof Error ? err.message : err);
   return /Cannot access contents of the page|Missing host permission|manifest must request permission/i.test(
     m
   );
 }
 
-async function ensureBridge(tabId, tabUrl = "") {
+async function ensureBridge(tabId: number, tabUrl = ""): Promise<void> {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -165,7 +198,9 @@ async function ensureBridge(tabId, tabUrl = "") {
     const originPattern = getOriginPattern(tabUrl);
     if (!chrome.permissions?.request) throw err;
 
-    const originsToRequest = originPattern ? [originPattern] : ["https://*/*", "http://*/*"];
+    const originsToRequest = originPattern
+      ? [originPattern]
+      : ["https://*/*", "http://*/*"];
     const hostLabel = originPattern ? new URL(tabUrl).hostname : "this site";
 
     let granted = false;
@@ -175,7 +210,7 @@ async function ensureBridge(tabId, tabUrl = "") {
       granted = false;
     }
     if (!granted) {
-      const permErr = new Error(
+      const permErr: OriginGrantError = new Error(
         `Site access is needed for ${hostLabel} so the Side Panel can read and highlight this tab.`
       );
       permErr.needsOriginGrant = originsToRequest;
@@ -189,16 +224,20 @@ async function ensureBridge(tabId, tabUrl = "") {
   }
 }
 
-async function sendToTab(tabId, message, tabUrl = "") {
+async function sendToTab<T = unknown>(
+  tabId: number,
+  message: PageBridgeMessage,
+  tabUrl = ""
+): Promise<T> {
   await ensureBridge(tabId, tabUrl);
-  return chrome.tabs.sendMessage(tabId, message);
+  return chrome.tabs.sendMessage<PageBridgeMessage, T>(tabId, message);
 }
 
 // --- Rendering results ---
-function formatMarkdownExport(result, meta) {
+function formatMarkdownExport(result: AnalysisResult, meta: PageMeta): string {
   const lines = [
-    `# human-nature Analysis: ${meta?.title || "Untitled"}`,
-    meta?.url ? `- **Source:** ${meta.url}` : "",
+    `# human-nature Analysis: ${meta.title || "Untitled"}`,
+    meta.url ? `- **Source:** ${meta.url}` : "",
     `- **Lens:** ${currentLens} | **Genre:** ${result.genre} | **Engine:** ${result.engine}`,
     "",
   ].filter((l) => l !== "");
@@ -216,10 +255,10 @@ function formatMarkdownExport(result, meta) {
       lines.push(`- **Mechanism:** ${f.explanation}`);
       if (f.boundary_note) lines.push(`- **Boundary condition:** ${f.boundary_note}`);
       if (f.counter_frame) lines.push(`- **Neutral counter-frame:** ${f.counter_frame}`);
-      if (f.rewrites?.length) {
+      if (f.rewrites.length > 0) {
         lines.push("- **Rewrite options:**");
         f.rewrites.forEach((r) => {
-          lines.push(`  - *${r.label}:* ${r.text} (${r.tradeoff || ""})`);
+          lines.push(`  - *${r.label ?? "Option"}:* ${r.text ?? ""} (${r.tradeoff ?? ""})`);
         });
       }
       if (f.primary_citation) {
@@ -232,27 +271,27 @@ function formatMarkdownExport(result, meta) {
   return lines.join("\n");
 }
 
-function renderResults(result, meta, highlightInfo) {
-  lastResult = result;
-  lastMeta = meta;
+function renderResults(
+  result: AnalysisResult,
+  meta: PageMeta,
+  highlightInfo: HighlightResult | null
+): void {
   const container = $("#results-container");
+  if (!container) return;
   container.textContent = "";
 
-  const socraticMode = $("#opt-socratic").checked;
+  const socraticMode = Boolean($<HTMLInputElement>("#opt-socratic")?.checked);
 
-  // Summary card
   const summary = document.createElement("div");
   summary.className = "summary-bar";
 
   const metaRow = document.createElement("div");
   metaRow.className = "summary-meta";
-  const chips = [
-    result.genre || "Text",
-    `Lens: ${currentLens}`,
-    result.engine,
-  ];
+  const chips = [result.genre || "Text", `Lens: ${currentLens}`, result.engine];
   if (highlightInfo && result.findings.length > 0) {
-    chips.push(`Highlighted ${highlightInfo.matchedCount}/${result.findings.length} on page`);
+    chips.push(
+      `Highlighted ${highlightInfo.matchedCount}/${result.findings.length} on page`
+    );
   }
   chips.forEach((label) => {
     const chip = document.createElement("span");
@@ -292,7 +331,9 @@ function renderResults(result, meta, highlightInfo) {
   copyBtn.addEventListener("click", async () => {
     await navigator.clipboard.writeText(formatMarkdownExport(result, meta));
     copyBtn.textContent = "Copied!";
-    setTimeout(() => (copyBtn.textContent = "Copy Markdown"), 1500);
+    setTimeout(() => {
+      copyBtn.textContent = "Copy Markdown";
+    }, 1500);
   });
   actions.append(countText, copyBtn);
   summary.appendChild(actions);
@@ -308,9 +349,10 @@ function renderResults(result, meta, highlightInfo) {
     c.className = "empty-copy";
     c.textContent =
       result.engine === "local-prescan"
-        ? "No myth citations or regex-level framing cues fired locally. Add a BYOK API key in Settings for full semantic analysis."
+        ? "No myth citations or regex-level framing cues fired locally. Enable Chrome Built-in AI above or add a BYOK key in Settings for deep semantic analysis."
         : "The text looks well-calibrated for its genre without major cognitive distortion signals.";
     cleanBox.append(t, c);
+
     if (result.rawOutput) {
       const dbg = document.createElement("details");
       dbg.className = "sources-details";
@@ -331,7 +373,7 @@ function renderResults(result, meta, highlightInfo) {
     return;
   }
 
-  const matchedSet = new Set(highlightInfo?.matchedIndices || []);
+  const matchedSet = new Set(highlightInfo?.matchedIndices ?? []);
 
   result.findings.forEach((f, idx) => {
     const card = document.createElement("article");
@@ -361,14 +403,14 @@ function renderResults(result, meta, highlightInfo) {
     head.append(titleWrap, badge);
     card.appendChild(head);
 
-    // Quote block + Locate button
     const quoteBox = document.createElement("blockquote");
     quoteBox.className = `quote-box ${f.evidence_grade}`;
     const qText = document.createElement("div");
     qText.textContent = `"${f.quote}"`;
     quoteBox.appendChild(qText);
 
-    if (matchedSet.has(idx) && activeTabId) {
+    if (matchedSet.has(idx) && activeTabId !== null) {
+      const targetTabId = activeTabId;
       const qFoot = document.createElement("div");
       qFoot.className = "quote-footer";
       const locBtn = document.createElement("button");
@@ -376,16 +418,17 @@ function renderResults(result, meta, highlightInfo) {
       locBtn.className = "btn btn-ghost btn-sm";
       locBtn.textContent = "Locate on page ↗";
       locBtn.addEventListener("click", () => {
-        sendToTab(activeTabId, { type: "HN_SCROLL_TO_HIGHLIGHT", index: idx }, meta?.url || "").catch(
-          (err) => console.warn("[human-nature] Scroll to highlight failed:", err)
-        );
+        sendToTab(
+          targetTabId,
+          { type: "HN_SCROLL_TO_HIGHLIGHT", index: idx },
+          meta.url
+        ).catch((err) => console.warn("[human-nature] Scroll to highlight failed:", err));
       });
       qFoot.appendChild(locBtn);
       quoteBox.appendChild(qFoot);
     }
     card.appendChild(quoteBox);
 
-    // Body details (wrapped so Socratic mode can reveal on click)
     const revealWrap = document.createElement("div");
 
     if (socraticMode) {
@@ -393,7 +436,9 @@ function renderResults(result, meta, highlightInfo) {
       soc.className = "socratic-box";
       const q = document.createElement("p");
       q.className = "card-text";
-      q.textContent = f.socratic_question || "What mental shortcut is this phrasing inviting the reader to take?";
+      q.textContent =
+        f.socratic_question ||
+        "What mental shortcut is this phrasing inviting the reader to take?";
       const revBtn = document.createElement("button");
       revBtn.type = "button";
       revBtn.className = "btn btn-secondary btn-sm";
@@ -421,7 +466,8 @@ function renderResults(result, meta, highlightInfo) {
 
     const mechLbl = document.createElement("div");
     mechLbl.className = "card-section-label";
-    mechLbl.textContent = f.usage_mode === "warn-on-citation" ? "Replication Reality" : "What's Happening";
+    mechLbl.textContent =
+      f.usage_mode === "warn-on-citation" ? "Replication Reality" : "What's Happening";
     const mechTxt = document.createElement("p");
     mechTxt.className = "card-text";
     mechTxt.textContent = f.explanation;
@@ -438,14 +484,16 @@ function renderResults(result, meta, highlightInfo) {
       const cfLbl = document.createElement("div");
       cfLbl.className = "card-section-label";
       cfLbl.textContent =
-        f.usage_mode === "warn-on-citation" ? "What to Say Instead" : "Neutral Counter-Frame";
+        f.usage_mode === "warn-on-citation"
+          ? "What to Say Instead"
+          : "Neutral Counter-Frame";
       const cfTxt = document.createElement("p");
       cfTxt.className = "card-text";
       cfTxt.textContent = f.counter_frame;
       revealWrap.append(cfLbl, cfTxt);
     }
 
-    if (f.rewrites?.length) {
+    if (f.rewrites.length > 0) {
       const rwLbl = document.createElement("div");
       rwLbl.className = "card-section-label";
       rwLbl.textContent = "Voice-Preserving Rewrites";
@@ -455,9 +503,9 @@ function renderResults(result, meta, highlightInfo) {
         item.className = "rewrite-item";
         const lbl = document.createElement("div");
         lbl.className = "rewrite-label";
-        lbl.textContent = rw.label || "Option";
+        lbl.textContent = rw.label ?? "Option";
         const txt = document.createElement("div");
-        txt.textContent = rw.text || "";
+        txt.textContent = rw.text ?? "";
         item.append(lbl, txt);
         if (rw.tradeoff) {
           const tr = document.createElement("div");
@@ -479,9 +527,8 @@ function renderResults(result, meta, highlightInfo) {
       revealWrap.append(qLbl, qTxt);
     }
 
-    // Verified primary sources from catalog.json
-    const allSources = [...(f.sources_foundational || []), ...(f.sources_replication || [])];
-    if (allSources.length > 0 || f.books?.length) {
+    const allSources = [...f.sources_foundational, ...f.sources_replication];
+    if (allSources.length > 0 || f.books.length > 0) {
       const det = document.createElement("details");
       det.className = "sources-details";
       const sum = document.createElement("summary");
@@ -503,7 +550,7 @@ function renderResults(result, meta, highlightInfo) {
         }
         ul.appendChild(li);
       });
-      if (f.books?.length) {
+      if (f.books.length > 0) {
         const li = document.createElement("li");
         li.textContent = `Further reading: ${f.books.join(" · ")}`;
         ul.appendChild(li);
@@ -519,11 +566,12 @@ function renderResults(result, meta, highlightInfo) {
   container.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function focusCard(index) {
-  // Switch to Analyze tab if user clicked a highlight while browsing Catalog/Settings
+function focusCard(index: number): void {
   activateTab("analyze");
-  document.querySelectorAll(".finding-card.focused").forEach((c) => c.classList.remove("focused"));
-  const card = document.querySelector(`.finding-card[data-card-index="${index}"]`);
+  document
+    .querySelectorAll(".finding-card.focused")
+    .forEach((c) => c.classList.remove("focused"));
+  const card = $(`.finding-card[data-card-index="${index}"]`);
   if (card) {
     card.classList.add("focused");
     card.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -531,12 +579,26 @@ function focusCard(index) {
 }
 
 // --- Core analysis runner ---
-async function analyzeText({ text, title, url, tabId = null, shouldHighlight = true }) {
+async function analyzeText({
+  text,
+  title,
+  url,
+  tabId = null,
+  shouldHighlight = true,
+}: {
+  text: string;
+  title: string;
+  url: string;
+  tabId?: number | null;
+  shouldHighlight?: boolean;
+}): Promise<void> {
+  if (!catalog) return;
   const cleanText = (text || "").trim();
   if (cleanText.length < 20) {
-    setStatus("Not enough readable text found (need at least a sentence). Try selecting text or pasting it directly.", {
-      isError: true,
-    });
+    setStatus(
+      "Not enough readable text found (need at least a sentence). Try selecting text or pasting it directly.",
+      { isError: true }
+    );
     return;
   }
 
@@ -550,7 +612,7 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
   setButtonsBusy(true);
   const engine = resolveActiveEngine();
 
-  const showProgress = (msg) => {
+  const showProgress = (msg: string): void => {
     setStatus(msg, {
       isError: false,
       actionLabel: engine === "chrome-ai" ? "Cancel" : "",
@@ -569,30 +631,33 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
       : "Running offline pre-scan against 44 catalog entries..."
   );
 
-  // Immediately clear the previous state in #results-container so progress is visible.
   const resultsEl = $("#results-container");
-  resultsEl.textContent = "";
-  const loadingBox = document.createElement("div");
-  loadingBox.className = "empty-state";
-  const lt = document.createElement("p");
-  lt.className = "empty-title";
-  lt.textContent =
-    engine === "chrome-ai"
-      ? "Running Gemini Nano on-device..."
-      : engine === "byok"
-      ? `Querying ${settings.provider}...`
-      : "Scanning locally...";
-  const lc = document.createElement("p");
-  lc.className = "empty-copy";
-  lc.id = "loading-live-msg";
-  lc.textContent = "Extracting findings and matching quotes to the 44-entry behavioral science catalog.";
-  loadingBox.append(lt, lc);
-  resultsEl.appendChild(loadingBox);
+  if (resultsEl) {
+    resultsEl.textContent = "";
+    const loadingBox = document.createElement("div");
+    loadingBox.className = "empty-state";
+    const lt = document.createElement("p");
+    lt.className = "empty-title";
+    lt.textContent =
+      engine === "chrome-ai"
+        ? "Running Gemini Nano on-device..."
+        : engine === "byok"
+        ? `Querying ${settings.provider}...`
+        : "Scanning locally...";
+    const lc = document.createElement("p");
+    lc.className = "empty-copy";
+    lc.id = "loading-live-msg";
+    lc.textContent =
+      "Extracting findings and matching quotes to the 44-entry behavioral science catalog.";
+    loadingBox.append(lt, lc);
+    resultsEl.appendChild(loadingBox);
+  }
 
   try {
-    const socratic = $("#opt-socratic").checked;
-    const deepScan = $("#opt-deep").checked;
-    let result;
+    const socratic = Boolean($<HTMLInputElement>("#opt-socratic")?.checked);
+    const deepScan = Boolean($<HTMLInputElement>("#opt-deep")?.checked);
+    let result: AnalysisResult;
+
     if (engine === "chrome-ai") {
       result = await runChromeAIAnalysis({
         text: cleanText,
@@ -630,10 +695,15 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
       result = runLocalPreScan(cleanText, catalog, { maxFindings: deepScan ? 8 : 5 });
     }
 
-    let highlightInfo = null;
-    if (shouldHighlight && settings.highlightPage && tabId && result.findings.length > 0) {
+    let highlightInfo: HighlightResult | null = null;
+    if (
+      shouldHighlight &&
+      settings.highlightPage &&
+      tabId !== null &&
+      result.findings.length > 0
+    ) {
       try {
-        highlightInfo = await sendToTab(
+        highlightInfo = await sendToTab<HighlightResult>(
           tabId,
           { type: "HN_APPLY_HIGHLIGHTS", findings: result.findings },
           url
@@ -641,7 +711,7 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
       } catch (hlErr) {
         console.warn("[human-nature] Inline highlighting failed:", hlErr);
       }
-    } else if (tabId && result.findings.length === 0) {
+    } else if (tabId !== null && result.findings.length === 0) {
       sendToTab(tabId, { type: "HN_CLEAR_HIGHLIGHTS" }, url).catch(() => {});
     }
 
@@ -653,52 +723,62 @@ async function analyzeText({ text, title, url, tabId = null, shouldHighlight = t
     renderResults(result, { title, url }, highlightInfo);
   } catch (err) {
     console.error("[human-nature] Analysis error:", err);
-    setStatus(err?.message || "Analysis failed.", {
+    const currentCatalog = catalog;
+    setStatus(err instanceof Error ? err.message : "Analysis failed.", {
       isError: true,
       actionLabel: engine === "chrome-ai" ? "Run Instant Offline Pre-Scan" : "",
       onAction:
         engine === "chrome-ai"
           ? () => {
-              const fallback = runLocalPreScan(cleanText, catalog, {
-                maxFindings: $("#opt-deep").checked ? 8 : 5,
+              const fallback = runLocalPreScan(cleanText, currentCatalog, {
+                maxFindings: $<HTMLInputElement>("#opt-deep")?.checked ? 8 : 5,
               });
               setStatus("Ran offline pre-scan fallback.");
               renderResults(fallback, { title, url }, null);
             }
           : null,
     });
-    resultsEl.textContent = "";
+    if (resultsEl) resultsEl.textContent = "";
   } finally {
     activeAbortController = null;
     setButtonsBusy(false);
   }
 }
 
-async function runFromActiveTab(mode, fallbackSelection = "") {
+async function runFromActiveTab(
+  mode: "page" | "selection",
+  fallbackSelection = ""
+): Promise<void> {
   try {
     const tab = await getActiveTab();
     if (!tab?.id) {
       setStatus("No active tab found.", { isError: true });
       return;
     }
-    if (tab.url && /^(chrome|edge|about|chrome-extension):/i.test(tab.url)) {
+    const tabUrl = tab.url ?? "";
+    if (tabUrl && /^(chrome|edge|about|chrome-extension):/i.test(tabUrl)) {
       if (mode === "selection" && fallbackSelection) {
         await analyzeText({
           text: fallbackSelection,
-          title: tab.title,
-          url: tab.url,
+          title: tab.title ?? "",
+          url: tabUrl,
           tabId: null,
           shouldHighlight: false,
         });
         return;
       }
-      setStatus("Browser internal pages cannot be scanned. Open an article or paste text below.", {
-        isError: true,
-      });
+      setStatus(
+        "Browser internal pages cannot be scanned. Open an article or paste text below.",
+        { isError: true }
+      );
       return;
     }
 
-    const extracted = await sendToTab(tab.id, { type: "HN_EXTRACT" }, tab.url);
+    const extracted = await sendToTab<ExtractedPage>(
+      tab.id,
+      { type: "HN_EXTRACT" },
+      tabUrl
+    );
     if (mode === "selection") {
       const sel = (extracted?.selection || fallbackSelection || "").trim();
       if (!sel) {
@@ -709,36 +789,46 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
       }
       await analyzeText({
         text: sel,
-        title: extracted?.title || tab.title,
-        url: extracted?.url || tab.url,
+        title: extracted?.title || tab.title || "",
+        url: extracted?.url || tabUrl,
         tabId: tab.id,
         shouldHighlight: true,
       });
     } else {
       await analyzeText({
         text: extracted?.text || "",
-        title: extracted?.title || tab.title,
-        url: extracted?.url || tab.url,
+        title: extracted?.title || tab.title || "",
+        url: extracted?.url || tabUrl,
         tabId: tab.id,
         shouldHighlight: true,
       });
     }
-  } catch (err) {
+  } catch (rawErr) {
+    const err = rawErr as OriginGrantError;
     if (err?.needsOriginGrant) {
+      const origins = err.needsOriginGrant;
+      const host = err.hostname ?? "this site";
       setStatus(
-        `Grant one-time access to ${err.hostname} so the Side Panel can read and highlight this tab:`,
+        `Grant one-time access to ${host} so the Side Panel can read and highlight this tab:`,
         {
           isError: false,
-          actionLabel: `Allow ${err.hostname} & Scan`,
+          actionLabel: `Allow ${host} & Scan`,
           onAction: () => {
-            // Call permissions.request synchronously in the click handler for a fresh user gesture.
             chrome.permissions
-              .request({ origins: err.needsOriginGrant })
+              .request({ origins })
               .then((ok) => {
                 if (ok) runFromActiveTab(mode, fallbackSelection);
-                else setStatus("Permission was declined. You can still paste text below.", { isError: true });
+                else
+                  setStatus("Permission was declined. You can still paste text below.", {
+                    isError: true,
+                  });
               })
-              .catch((e) => setStatus(e?.message || "Permission request failed.", { isError: true }));
+              .catch((e: unknown) =>
+                setStatus(
+                  e instanceof Error ? e.message : "Permission request failed.",
+                  { isError: true }
+                )
+              );
           },
         }
       );
@@ -752,25 +842,31 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
 }
 
 // --- Catalog explorer ---
-let catalogFilter = "all";
+let catalogFilter: "all" | "robust" | "context-dependent" | "myths" = "all";
 
-function renderCatalog() {
+function renderCatalog(): void {
   if (!catalog) return;
-  const query = ($("#catalog-search").value || "").trim().toLowerCase();
+  const query = ($<HTMLInputElement>("#catalog-search")?.value ?? "").trim().toLowerCase();
   const listEl = $("#catalog-list");
+  if (!listEl) return;
   listEl.textContent = "";
 
   const filtered = catalog.entries.filter((e) => {
     if (catalogFilter === "robust" && e.evidence_grade !== "robust") return false;
-    if (catalogFilter === "context-dependent" && e.evidence_grade !== "context-dependent") return false;
+    if (
+      catalogFilter === "context-dependent" &&
+      e.evidence_grade !== "context-dependent"
+    ) {
+      return false;
+    }
     if (catalogFilter === "myths" && e.usage_mode !== "warn-on-citation") return false;
     if (!query) return true;
     const hay = [
       e.name,
-      ...(e.aliases || []),
-      ...(e.thinkers || []),
-      ...(e.books || []),
-      ...(e.linguistic_cues || []),
+      ...(e.aliases ?? []),
+      ...(e.thinkers ?? []),
+      ...(e.books ?? []),
+      ...e.linguistic_cues,
       e.cluster,
     ]
       .join(" ")
@@ -796,24 +892,25 @@ function renderCatalog() {
     name.textContent = e.name;
     const badge = document.createElement("span");
     badge.className = `grade-badge ${e.evidence_grade}`;
-    badge.textContent = e.usage_mode === "warn-on-citation" ? "myth" : e.evidence_grade;
+    badge.textContent =
+      e.usage_mode === "warn-on-citation" ? "myth" : e.evidence_grade;
     sum.append(name, badge);
     det.appendChild(sum);
 
     const body = document.createElement("div");
     const mech =
-      e.sections?.["Mechanism"] ||
-      e.sections?.["What Replication Evidence Actually Shows"] ||
+      e.sections?.["Mechanism"] ??
+      e.sections?.["What Replication Evidence Actually Shows"] ??
       "";
     if (mech) {
       const p = document.createElement("p");
       p.className = "card-text";
       p.style.marginTop = "8px";
-      p.textContent = mech.split(/\n\n/)[0];
+      p.textContent = mech.split(/\n\n/)[0] ?? mech;
       body.appendChild(p);
     }
 
-    if (e.linguistic_cues?.length) {
+    if (e.linguistic_cues.length > 0) {
       const lbl = document.createElement("div");
       lbl.className = "card-section-label";
       lbl.textContent = "Everyday Cues";
@@ -827,15 +924,15 @@ function renderCatalog() {
       body.append(lbl, ul);
     }
 
-    if (e.boundary_conditions?.length) {
+    if (e.boundary_conditions[0]) {
       const bnd = document.createElement("div");
       bnd.className = "boundary-note";
       bnd.textContent = e.boundary_conditions[0];
       body.appendChild(bnd);
     }
 
-    const srcs = [...(e.sources?.foundational || []), ...(e.sources?.replication || [])];
-    if (srcs.length) {
+    const srcs = [...e.sources.foundational, ...e.sources.replication];
+    if (srcs.length > 0) {
       const ul = document.createElement("ul");
       ul.className = "source-list";
       srcs.slice(0, 3).forEach((s) => {
@@ -860,161 +957,178 @@ function renderCatalog() {
 }
 
 // --- Settings ---
-async function loadSettings() {
-  const stored = await chrome.storage.local.get("hnSettings");
-  settings = { ...DEFAULT_SETTINGS, ...(stored.hnSettings || {}) };
-  $("#set-engine-mode").value = settings.engineMode;
-  $("#set-provider").value = settings.provider;
-  $("#set-model").value = settings.model;
-  $("#set-endpoint").value = settings.endpoint;
-  $("#set-apikey").value = settings.apiKey;
-  $("#set-highlight-page").checked = settings.highlightPage;
+async function loadSettings(): Promise<void> {
+  const stored = (await chrome.storage.local.get("hnSettings")) as {
+    hnSettings?: Partial<ExtensionSettings>;
+  };
+  settings = { ...DEFAULT_SETTINGS, ...(stored.hnSettings ?? {}) };
+  const engineSel = $<HTMLSelectElement>("#set-engine-mode");
+  const providerSel = $<HTMLSelectElement>("#set-provider");
+  const modelIn = $<HTMLInputElement>("#set-model");
+  const endpointIn = $<HTMLInputElement>("#set-endpoint");
+  const keyIn = $<HTMLInputElement>("#set-apikey");
+  const hlIn = $<HTMLInputElement>("#set-highlight-page");
+
+  if (engineSel) engineSel.value = settings.engineMode;
+  if (providerSel) providerSel.value = settings.provider;
+  if (modelIn) modelIn.value = settings.model;
+  if (endpointIn) endpointIn.value = settings.endpoint;
+  if (keyIn) keyIn.value = settings.apiKey;
+  if (hlIn) hlIn.checked = settings.highlightPage;
   updateEngineHint();
 }
 
-async function saveSettings() {
+async function saveSettings(): Promise<void> {
   settings = {
-    engineMode: $("#set-engine-mode").value,
-    provider: $("#set-provider").value,
-    model: $("#set-model").value.trim(),
-    endpoint: $("#set-endpoint").value.trim(),
-    apiKey: $("#set-apikey").value.trim(),
-    highlightPage: $("#set-highlight-page").checked,
+    engineMode: ($<HTMLSelectElement>("#set-engine-mode")?.value as EngineMode) ?? "auto",
+    provider: ($<HTMLSelectElement>("#set-provider")?.value as ProviderId) ?? "openai",
+    model: ($<HTMLInputElement>("#set-model")?.value ?? "").trim(),
+    endpoint: ($<HTMLInputElement>("#set-endpoint")?.value ?? "").trim(),
+    apiKey: ($<HTMLInputElement>("#set-apikey")?.value ?? "").trim(),
+    highlightPage: Boolean($<HTMLInputElement>("#set-highlight-page")?.checked),
   };
   await chrome.storage.local.set({ hnSettings: settings });
   updateEngineHint();
   const saved = $("#settings-saved");
-  saved.classList.remove("hidden");
-  setTimeout(() => saved.classList.add("hidden"), 1800);
+  if (saved) {
+    saved.classList.remove("hidden");
+    setTimeout(() => saved.classList.add("hidden"), 1800);
+  }
 }
 
-// --- Navigation ---
-function activateTab(tabName) {
-  document.querySelectorAll(".tab").forEach((b) => {
+function activateTab(tabName: string): void {
+  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => {
     const on = b.dataset.tab === tabName;
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", String(on));
   });
-  document.querySelectorAll(".view").forEach((v) => {
+  document.querySelectorAll<HTMLElement>(".view").forEach((v) => {
     v.classList.toggle("active", v.id === `view-${tabName}`);
   });
 }
 
-// --- Pending context-menu intent ---
-async function consumePendingIntent(explicitIntent = null) {
-  const store = chrome.storage.session || chrome.storage.local;
+async function consumePendingIntent(explicitIntent: PendingIntent | null = null): Promise<void> {
+  const store = chrome.storage.session ?? chrome.storage.local;
   let intent = explicitIntent;
   if (!intent) {
-    const res = await store.get("hnPendingIntent");
-    intent = res?.hnPendingIntent;
+    const res = (await store.get("hnPendingIntent")) as {
+      hnPendingIntent?: PendingIntent;
+    };
+    intent = res.hnPendingIntent ?? null;
   }
   if (!intent) return;
   await store.remove("hnPendingIntent");
-  // Ignore stale intents older than 15 seconds.
   if (Date.now() - (intent.createdAt || 0) > 15000) return;
 
   activateTab("analyze");
   await runFromActiveTab(intent.mode, intent.selectionText || "");
 }
 
-// --- Init ---
-async function init() {
+async function init(): Promise<void> {
   const resp = await fetch(chrome.runtime.getURL("data/catalog.json"));
-  catalog = await resp.json();
-  const catalogTab = document.querySelector('.tab[data-tab="catalog"]');
+  catalog = (await resp.json()) as CompiledCatalog;
+  const catalogTab = $<HTMLButtonElement>('.tab[data-tab="catalog"]');
   if (catalogTab) catalogTab.textContent = `Catalog (${catalog.counts.total})`;
 
   await loadSettings();
   await refreshChromeAIStatus();
   renderCatalog();
 
-  // Tabs
-  document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => activateTab(btn.dataset.tab));
-  });
-
-  // Lenses
-  document.querySelectorAll(".lens-btn").forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      currentLens = btn.dataset.lens;
-      document.querySelectorAll(".lens-btn").forEach((b) =>
-        b.classList.toggle("active", b === btn)
-      );
+      if (btn.dataset.tab) activateTab(btn.dataset.tab);
     });
   });
 
-  // Analyze actions
-  $("#btn-scan-page").addEventListener("click", () => runFromActiveTab("page"));
-  $("#btn-scan-selection").addEventListener("click", () => runFromActiveTab("selection"));
-  $("#btn-clear-highlights").addEventListener("click", async () => {
+  document.querySelectorAll<HTMLButtonElement>(".lens-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      currentLens = (btn.dataset.lens as Lens) ?? "decode";
+      document
+        .querySelectorAll<HTMLButtonElement>(".lens-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  $("#btn-scan-page")?.addEventListener("click", () => runFromActiveTab("page"));
+  $("#btn-scan-selection")?.addEventListener("click", () => runFromActiveTab("selection"));
+  $("#btn-clear-highlights")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
     if (tab?.id) {
-      sendToTab(tab.id, { type: "HN_CLEAR_HIGHLIGHTS" }).catch(() => {});
+      sendToTab(tab.id, { type: "HN_CLEAR_HIGHLIGHTS" }, tab.url ?? "").catch(() => {});
     }
     setStatus("Cleared inline highlights from page.");
     setTimeout(() => setStatus(""), 1600);
   });
-  $("#btn-scan-paste").addEventListener("click", () => {
+  $("#btn-scan-paste")?.addEventListener("click", () => {
+    const txt = $<HTMLTextAreaElement>("#paste-input")?.value ?? "";
     analyzeText({
-      text: $("#paste-input").value,
+      text: txt,
       title: "Pasted text",
       url: "",
       tabId: null,
       shouldHighlight: false,
     });
   });
-  $("#btn-chrome-ai-action").addEventListener("click", async () => {
-    const btn = $("#btn-chrome-ai-action");
+
+  $("#btn-chrome-ai-action")?.addEventListener("click", async () => {
+    const btn = $<HTMLButtonElement>("#btn-chrome-ai-action");
+    if (!btn) return;
     btn.disabled = true;
     btn.textContent = "Starting...";
     try {
       chromeAIState = await prepareChromeAIModel((pct) => {
-        $("#chrome-ai-label").textContent = `Downloading Gemini Nano: ${pct}%`;
+        const lbl = $("#chrome-ai-label");
+        if (lbl) lbl.textContent = `Downloading Gemini Nano: ${pct}%`;
         btn.textContent = `${pct}%`;
       });
       renderChromeAIStatus();
     } catch (err) {
-      setStatus(err?.message || "Failed to download Gemini Nano.", { isError: true });
+      setStatus(
+        err instanceof Error ? err.message : "Failed to download Gemini Nano.",
+        { isError: true }
+      );
       await refreshChromeAIStatus();
     }
   });
-  $("#btn-chrome-ai-recheck").addEventListener("click", refreshChromeAIStatus);
+  $("#btn-chrome-ai-recheck")?.addEventListener("click", refreshChromeAIStatus);
 
-  // Catalog search & filter
-  $("#catalog-search").addEventListener("input", renderCatalog);
-  document.querySelectorAll("#catalog-filters .pill").forEach((pill) => {
+  $("#catalog-search")?.addEventListener("input", renderCatalog);
+  document.querySelectorAll<HTMLButtonElement>("#catalog-filters .pill").forEach((pill) => {
     pill.addEventListener("click", () => {
-      catalogFilter = pill.dataset.filter;
-      document.querySelectorAll("#catalog-filters .pill").forEach((p) =>
-        p.classList.toggle("active", p === pill)
-      );
+      catalogFilter =
+        (pill.dataset.filter as "all" | "robust" | "context-dependent" | "myths") ?? "all";
+      document
+        .querySelectorAll<HTMLButtonElement>("#catalog-filters .pill")
+        .forEach((p) => p.classList.toggle("active", p === pill));
       renderCatalog();
     });
   });
 
-  // Settings events
-  $("#set-provider").addEventListener("change", (e) => {
-    const d = PROVIDER_DEFAULTS[e.target.value];
-    if (d) {
-      $("#set-model").value = d.model;
-      $("#set-endpoint").value = d.endpoint;
+  $("#set-provider")?.addEventListener("change", (e) => {
+    const val = (e.target as HTMLSelectElement).value as ProviderId;
+    const d = PROVIDER_DEFAULTS[val];
+    const modelIn = $<HTMLInputElement>("#set-model");
+    const endpointIn = $<HTMLInputElement>("#set-endpoint");
+    if (d && modelIn && endpointIn) {
+      modelIn.value = d.model;
+      endpointIn.value = d.endpoint;
     }
   });
-  $("#settings-form").addEventListener("submit", (e) => {
+  $("#settings-form")?.addEventListener("submit", (e) => {
     e.preventDefault();
     saveSettings();
   });
-  $("#btn-reset-settings").addEventListener("click", async () => {
+  $("#btn-reset-settings")?.addEventListener("click", async () => {
     settings = { ...DEFAULT_SETTINGS };
     await chrome.storage.local.set({ hnSettings: settings });
     await loadSettings();
   });
-  $("#btn-grant-all-sites").addEventListener("click", () => {
+  $("#btn-grant-all-sites")?.addEventListener("click", () => {
     chrome.permissions
       .request({ origins: ["https://*/*", "http://*/*"] })
       .then((ok) => {
-        const btn = $("#btn-grant-all-sites");
-        if (ok) {
+        const btn = $<HTMLButtonElement>("#btn-grant-all-sites");
+        if (ok && btn) {
           btn.textContent = "All-site access enabled ✓";
           btn.disabled = true;
         }
@@ -1022,8 +1136,7 @@ async function init() {
       .catch(() => {});
   });
 
-  // Listen for context menu triggers & inline highlight clicks
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg: RuntimeBroadcastMessage) => {
     if (msg?.type === "HN_PENDING_INTENT") {
       consumePendingIntent(msg.intent);
     } else if (msg?.type === "HN_FOCUS_CARD") {
@@ -1031,7 +1144,6 @@ async function init() {
     }
   });
 
-  // Check if opened via right-click context menu
   await consumePendingIntent();
 }
 

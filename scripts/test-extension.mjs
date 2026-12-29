@@ -7,20 +7,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runLocalPreScan, hydrateFindingFromCatalog } from "../extension/src/prescan.js";
+import {
+  runLocalPreScan,
+  hydrateFindingFromCatalog,
+} from "../extension/dist/src/prescan.js";
 import {
   extractJsonObject,
   hydrateAnalysisPayload,
   PROVIDER_DEFAULTS,
-} from "../extension/src/llm.js";
+} from "../extension/dist/src/llm.js";
 import {
   checkChromeAIAvailability,
   runChromeAIAnalysis,
-} from "../extension/src/chrome-ai.js";
+} from "../extension/dist/src/chrome-ai.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const EXT_DIR = path.join(ROOT, "extension");
+const EXT_DIR = path.join(ROOT, "extension", "dist");
 
 // 1. Validate manifest.json structure & privacy guarantees
 const manifest = JSON.parse(

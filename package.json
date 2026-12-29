@@ -1,0 +1,19 @@
+{
+  "name": "human-nature",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Replication-graded behavioral science & behavioral economics knowledge base, writing-coach agent skill, and Chrome/Edge MV3 extension.",
+  "scripts": {
+    "build:catalog": "node scripts/build-catalog.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "build": "npm run build:catalog && npm run build:extension",
+    "typecheck": "tsc -p extension/tsconfig.json --noEmit",
+    "watch:extension": "tsc -p extension/tsconfig.json --watch",
+    "test": "npm run typecheck && npm run build && node scripts/test-extension.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.312",
+    "typescript": "^5.8.3"
+  }
+}

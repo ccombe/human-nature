@@ -27,12 +27,13 @@ human-nature/
 │   └── time-defaults-and-friction/
 ├── myths/                       # 8 quarantined replication caveats & failed classics
 ├── skill/human-nature/          # Reusable agent skill (progressive disclosure)
-├── extension/                   # Chrome/Edge Manifest V3 Side Panel extension (Phase 2)
+├── extension/                   # Chrome/Edge MV3 Side Panel extension (strict TypeScript -> dist/)
 ├── schema/entry.schema.json     # Canonical metadata contract (Phase 2 & 3+ ready)
 ├── scripts/
 │   ├── build-catalog.mjs        # Validates KB, compiles dist/ & extension/data/ catalog.json
+│   ├── build-extension.mjs      # Compiles extension/src/*.ts -> extension/dist/
 │   ├── install-skill.sh         # Symlinks skill globally into ~/.agents/skills etc.
-│   └── test-extension.mjs       # Verifies MV3 manifest, offline pre-scanner & LLM parser
+│   └── test-extension.mjs       # Verifies MV3 dist bundle, pre-scanner, Chrome AI & LLM parser
 ├── dist/catalog.json            # Machine-readable compiled catalog
 ├── case-studies/                # Opt-in library of annotated real-world pieces
 ├── coaching-log/                # Opt-in personal coaching log (gitignored locally)
@@ -53,22 +54,28 @@ This symlinks `skill/human-nature` into `~/.agents/skills/human-nature` (and lin
 - **Socratic learning session:** *"Use human-nature in Socratic mode on this memo — don't tell me the bias names first."*
 - **Check a pop-science claim:** *"Use human-nature to check if this article's behavioral science claims hold up under replication."*
 
-### 3. Load the Chrome / Edge browser extension (Phase 2)
+### 3. Build & load the Chrome / Edge browser extension (Phase 2)
+The extension source lives in strict TypeScript under `extension/src/*.ts` and compiles cleanly to browser-ready ES modules in `extension/dist/`:
+
+```bash
+npm install
+npm run build
+```
+
 1. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
-2. Click **Load unpacked** and select the [`extension/`](extension/) folder.
+2. Click **Load unpacked** and select the compiled **`extension/dist/`** folder.
 3. Click the **human-nature** brain icon in your toolbar to open the Side Panel, click **Scan Page** to highlight matched quotes inline on the page with numbered reference pills (`[1]`) and citation popovers — or highlight any passage and right-click **Analyze selection with human-nature**.
 4. **Three ways to run analysis (on-device first):**
    - **Chrome Built-in AI (Gemini Nano — zero API key, 100% on-device):** Automatically detected via Chrome's native `LanguageModel` Prompt API (with live status + one-click model download & setup guide right in the Side Panel).
    - **Offline Pre-Scan (zero setup):** Instant local scan against the 44-entry catalog + searchable Catalog Explorer.
    - **BYOK Deep Scan (optional):** Plug in an OpenAI, Anthropic, Google Gemini, or local Ollama key in **Settings** (stored locally, never sent to a middleman server; see [`extension/PRIVACY.md`](extension/PRIVACY.md)).
 
-### 4. Validate & rebuild the compiled catalog
-Whenever you add or edit an entry in `catalog/` or `myths/`:
+### 4. Type-check, validate & test
+Whenever you add or edit catalog entries or extension TypeScript code:
 ```bash
-node scripts/build-catalog.mjs
-node scripts/test-extension.mjs
+npm test
 ```
-Zero external dependencies (requires Node.js >= 18). Validates all YAML metadata, required Markdown sections, and `pairings` references; regenerates `dist/catalog.json`, `extension/data/catalog.json`, and `skill/human-nature/references/routing-index.md`.
+Runs `tsc --noEmit` (`strict` + `noUncheckedIndexedAccess`), validates all 44 catalog/myth entries, compiles `extension/dist/`, and runs the full test suite.
 
 ## Roadmap
 

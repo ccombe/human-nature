@@ -2,7 +2,23 @@
 // Zero-key local pre-scanner: detects cited replication myths and concrete,
 // high-precision linguistic cues directly against the bundled catalog.json.
 
-const PRE_RULES = [
+import type {
+  AnalysisResult,
+  CatalogEntry,
+  CompiledCatalog,
+  HydratedFinding,
+  RawFindingInput,
+} from "./types.js";
+
+interface PreRule {
+  id: string;
+  priority: number;
+  patterns: RegExp[];
+  exclude?: RegExp;
+  cue: string;
+}
+
+const PRE_RULES: PreRule[] = [
   // --- Quarantined Myths & Replication Caveats (highest priority) ---
   {
     id: "ego-depletion",
@@ -77,7 +93,8 @@ const PRE_RULES = [
       /\b\d{1,3}%\s+(?:higher|greater|lower|reduced|increased)\s+risk\b/i,
       /\bcuts?\s+(?:the\s+|your\s+)?risk\s+by\s+\d{1,3}%\b/i,
     ],
-    exclude: /\b(per\s+1,?000|out\s+of\s+\d|from\s+\d+(?:\.\d+)?%\s+to\s+\d+(?:\.\d+)?%|absolute\s+risk|percentage\s+points?)\b/i,
+    exclude:
+      /\b(per\s+1,?000|out\s+of\s+\d|from\s+\d+(?:\.\d+)?%\s+to\s+\d+(?:\.\d+)?%|absolute\s+risk|percentage\s+points?)\b/i,
     cue: "Relative-risk framing without an accompanying absolute baseline or natural frequency",
   },
   {
@@ -154,7 +171,7 @@ const PRE_RULES = [
   },
 ];
 
-function splitSentences(text) {
+function splitSentences(text: string): string[] {
   return text
     .replace(/\s+/g, " ")
     .split(/(?<=[.!?])\s+(?=[A-Z0-9"'\u201C\u2018])/)
@@ -162,62 +179,68 @@ function splitSentences(text) {
     .filter((s) => s.length >= 12);
 }
 
-function firstLine(str) {
+function firstLine(str: string | undefined): string {
   if (!str) return "";
   const clean = str
     .replace(/^[-*]\s+/gm, "")
     .replace(/\*\*/g, "")
     .trim();
-  const para = clean.split(/\n\n+/)[0] || clean;
+  const para = clean.split(/\n\n+/)[0] ?? clean;
   return para.length > 260 ? para.slice(0, 257).trimEnd() + "..." : para;
 }
 
-export function hydrateFindingFromCatalog(rawFinding, catalogById) {
-  const entry = catalogById.get(rawFinding.id);
+export function hydrateFindingFromCatalog(
+  rawFinding: RawFindingInput,
+  catalogById: Map<string, CatalogEntry>
+): HydratedFinding {
+  const id = rawFinding.id ?? "";
+  const entry = catalogById.get(id);
   const foundSource = entry?.sources?.foundational?.[0];
   const repSource = entry?.sources?.replication?.[0];
-  const preferredSource = repSource || foundSource;
+  const preferredSource = repSource ?? foundSource;
 
   return {
-    id: rawFinding.id,
-    name: rawFinding.name || entry?.name || rawFinding.id,
-    cluster: entry?.cluster || rawFinding.cluster || "",
-    evidence_grade: entry?.evidence_grade || rawFinding.evidence_grade || "context-dependent",
-    usage_mode: entry?.usage_mode || "coach-and-decode",
-    quote: rawFinding.quote || "",
-    cue: rawFinding.cue || "",
+    id,
+    name: rawFinding.name ?? entry?.name ?? id,
+    cluster: entry?.cluster ?? rawFinding.cluster ?? "",
+    evidence_grade:
+      entry?.evidence_grade ?? rawFinding.evidence_grade ?? "context-dependent",
+    usage_mode: entry?.usage_mode ?? "coach-and-decode",
+    quote: rawFinding.quote ?? "",
+    cue: rawFinding.cue ?? "",
     explanation:
       rawFinding.explanation ||
       firstLine(
-        entry?.sections?.["Mechanism"] ||
-          entry?.sections?.["What Replication Evidence Actually Shows"] ||
-          ""
+        entry?.sections?.["Mechanism"] ??
+          entry?.sections?.["What Replication Evidence Actually Shows"]
       ),
     boundary_note:
       rawFinding.boundary_note || entry?.boundary_conditions?.[0] || "",
-    counter_frame: rawFinding.counter_frame || "",
+    counter_frame: rawFinding.counter_frame ?? "",
     rewrites: Array.isArray(rawFinding.rewrites) ? rawFinding.rewrites : [],
     socratic_question:
       rawFinding.socratic_question ||
-      firstLine(entry?.sections?.["Socratic Coaching Questions"] || ""),
-    primary_citation: preferredSource?.citation || "",
-    primary_doi: preferredSource?.doi || null,
-    sources_foundational: entry?.sources?.foundational || [],
-    sources_replication: entry?.sources?.replication || [],
-    books: entry?.books || [],
-    thinkers: entry?.thinkers || [],
+      firstLine(entry?.sections?.["Socratic Coaching Questions"]),
+    primary_citation: preferredSource?.citation ?? "",
+    primary_doi: preferredSource?.doi ?? null,
+    sources_foundational: entry?.sources?.foundational ?? [],
+    sources_replication: entry?.sources?.replication ?? [],
+    books: entry?.books ?? [],
+    thinkers: entry?.thinkers ?? [],
   };
 }
 
-/**
- * Runs a fast, zero-key local heuristic scan over `text`.
- * Returns up to `maxFindings` quote-anchored findings hydrated from `catalog`.
- */
-export function runLocalPreScan(text, catalog, { maxFindings = 5 } = {}) {
-  const catalogById = new Map(catalog.entries.map((e) => [e.id, e]));
+export function runLocalPreScan(
+  text: string,
+  catalog: CompiledCatalog,
+  { maxFindings = 5 }: { maxFindings?: number } = {}
+): AnalysisResult {
+  const catalogById = new Map<string, CatalogEntry>(
+    catalog.entries.map((e) => [e.id, e])
+  );
   const sentences = splitSentences(text || "");
-  const hits = [];
-  const seenIds = new Set();
+  const hits: Array<{ priority: number; finding: HydratedFinding }> = [];
+  const seenIds = new Set<string>();
 
   for (const rule of PRE_RULES) {
     if (seenIds.has(rule.id)) continue;
@@ -231,7 +254,9 @@ export function runLocalPreScan(text, catalog, { maxFindings = 5 } = {}) {
 
       seenIds.add(rule.id);
       const quote =
-        sentence.length > 220 ? sentence.slice(0, 217).trimEnd() + "..." : sentence;
+        sentence.length > 220
+          ? sentence.slice(0, 217).trimEnd() + "..."
+          : sentence;
 
       const isMyth = entry.usage_mode === "warn-on-citation";
       const altSection = isMyth
@@ -266,8 +291,8 @@ export function runLocalPreScan(text, catalog, { maxFindings = 5 } = {}) {
     clean: findings.length === 0,
     synthesis:
       findings.length === 0
-        ? "No obvious citation-myth or regex-level framing triggers detected locally. Configure a BYOK API key in Settings for deep semantic analysis."
-        : `Local pre-scan flagged ${findings.length} high-precision signal(s). Add a BYOK API key in Settings for deeper context-aware coaching and custom rewrites.`,
+        ? "No obvious citation-myth or regex-level framing triggers detected locally. Enable Chrome Built-in AI or add a BYOK API key for deep semantic coaching."
+        : `Local pre-scan flagged ${findings.length} high-precision signal(s). Enable Chrome Built-in AI or add a BYOK key for deeper context-aware coaching.`,
     findings,
   };
 }

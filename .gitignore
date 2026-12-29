@@ -7,3 +7,6 @@ coaching-log/*
 Thumbs.db
 *.swp
 node_modules/
+
+# Compiled browser extension output (built via `npm run build`)
+extension/dist/

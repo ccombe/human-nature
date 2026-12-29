@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: MIT
-// Direct browser-to-provider BYOK LLM client (OpenAI, Anthropic, Gemini, Custom/Ollama).
-// Enforces human-nature's SKILL.md precision guardrails and hydrates every
-// finding against verified catalog.json citations so DOIs are never hallucinated.
+// Direct browser-to-provider BYOK LLM client (OpenAI, Anthropic, Gemini, Custom/Ollama)
+// plus shared catalog-entry resolution and DOI hydration.
 
 import { hydrateFindingFromCatalog } from "./prescan.js";
+import type {
+  AnalysisResult,
+  CatalogEntry,
+  CompiledCatalog,
+  ExtensionSettings,
+  HydratedFinding,
+  Lens,
+  ProviderId,
+  RawFindingInput,
+} from "./types.js";
 
-export const PROVIDER_DEFAULTS = {
+export interface ProviderDefault {
+  label: string;
+  endpoint: string;
+  model: string;
+}
+
+export const PROVIDER_DEFAULTS: Record<ProviderId, ProviderDefault> = {
   openai: {
     label: "OpenAI",
     endpoint: "https://api.openai.com/v1/chat/completions",
@@ -28,7 +43,25 @@ export const PROVIDER_DEFAULTS = {
   },
 };
 
-function buildCatalogDigest(catalog) {
+interface ParsedLLMPayload {
+  genre?: string;
+  clean?: boolean;
+  what_works_well?: string;
+  synthesis?: string;
+  findings?: RawFindingInput[];
+}
+
+export interface PromptBuildInput {
+  text: string;
+  title?: string;
+  url?: string;
+  lens: Lens;
+  socratic: boolean;
+  deepScan: boolean;
+  catalog: CompiledCatalog;
+}
+
+function buildCatalogDigest(catalog: CompiledCatalog): string {
   return catalog.entries
     .map((e) => {
       const tag = e.usage_mode === "warn-on-citation" ? "MYTH" : e.evidence_grade;
@@ -38,7 +71,15 @@ function buildCatalogDigest(catalog) {
     .join("\n");
 }
 
-export function buildPrompts({ text, title, url, lens, socratic, deepScan, catalog }) {
+export function buildPrompts({
+  text,
+  title,
+  url,
+  lens,
+  socratic,
+  deepScan,
+  catalog,
+}: PromptBuildInput): { system: string; user: string } {
   const cap = deepScan ? "up to 8" : "top 3 to 5";
   const lensGuide =
     lens === "debias"
@@ -96,20 +137,105 @@ ${buildCatalogDigest(catalog)}`;
   return { system, user };
 }
 
-export function extractJsonObject(rawText) {
+export function extractJsonObject(rawText: string): ParsedLLMPayload {
   const trimmed = (rawText || "").trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const candidate = fenced?.[1] ? fenced[1].trim() : trimmed;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("Model did not return valid JSON.");
   }
-  return JSON.parse(candidate.slice(start, end + 1));
+  return JSON.parse(candidate.slice(start, end + 1)) as ParsedLLMPayload;
 }
 
-async function callOpenAICompatible({ endpoint, apiKey, model, system, user }) {
-  const headers = { "Content-Type": "application/json" };
+function normalizeKey(str: string | undefined): string {
+  return String(str ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function resolveCatalogEntry(
+  rawIdOrName: string | undefined,
+  catalog: CompiledCatalog
+): CatalogEntry | null {
+  const raw = String(rawIdOrName ?? "").trim();
+  if (!raw) return null;
+  const exact = catalog.entries.find((e) => e.id === raw);
+  if (exact) return exact;
+
+  const norm = normalizeKey(raw);
+  if (!norm) return null;
+
+  for (const e of catalog.entries) {
+    if (normalizeKey(e.id) === norm || normalizeKey(e.name) === norm) return e;
+    if ((e.aliases ?? []).some((a) => normalizeKey(a) === norm)) return e;
+  }
+  for (const e of catalog.entries) {
+    const eName = normalizeKey(e.name);
+    if (eName.includes(norm) || norm.includes(eName)) return e;
+    if (
+      (e.aliases ?? []).some((a) => {
+        const na = normalizeKey(a);
+        return na.length >= 6 && (na.includes(norm) || norm.includes(na));
+      })
+    ) {
+      return e;
+    }
+  }
+  return null;
+}
+
+export function hydrateAnalysisPayload(
+  rawText: string,
+  catalog: CompiledCatalog,
+  { engine = "llm", deepScan = false }: { engine?: string; deepScan?: boolean } = {}
+): AnalysisResult {
+  const parsed = extractJsonObject(rawText);
+  const catalogById = new Map<string, CatalogEntry>(
+    catalog.entries.map((e) => [e.id, e])
+  );
+
+  const seenIds = new Set<string>();
+  const findings: HydratedFinding[] = [];
+  for (const f of Array.isArray(parsed.findings) ? parsed.findings : []) {
+    if (!f || typeof f.quote !== "string" || f.quote.trim().length < 6) continue;
+    const matched = resolveCatalogEntry(f.id ?? f.name, catalog);
+    if (!matched || seenIds.has(matched.id)) continue;
+    seenIds.add(matched.id);
+    findings.push(hydrateFindingFromCatalog({ ...f, id: matched.id }, catalogById));
+    if (findings.length >= (deepScan ? 8 : 5)) break;
+  }
+
+  return {
+    engine,
+    genre: parsed.genre || "Article / Web Page",
+    clean: Boolean(parsed.clean) || findings.length === 0,
+    what_works_well: parsed.what_works_well ?? "",
+    synthesis:
+      parsed.synthesis ||
+      (findings.length === 0 ? "No strong bias signals found." : ""),
+    findings,
+  };
+}
+
+interface ProviderCallParams {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  system: string;
+  user: string;
+}
+
+async function callOpenAICompatible({
+  endpoint,
+  apiKey,
+  model,
+  system,
+  user,
+}: ProviderCallParams): Promise<string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
   const res = await fetch(endpoint, {
@@ -128,11 +254,19 @@ async function callOpenAICompatible({ endpoint, apiKey, model, system, user }) {
     const errText = await res.text().catch(() => "");
     throw new Error(`Provider HTTP ${res.status}: ${errText.slice(0, 220)}`);
   }
-  const data = await res.json();
-  return data?.choices?.[0]?.message?.content || "";
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return data?.choices?.[0]?.message?.content ?? "";
 }
 
-async function callAnthropic({ endpoint, apiKey, model, system, user }) {
+async function callAnthropic({
+  endpoint,
+  apiKey,
+  model,
+  system,
+  user,
+}: ProviderCallParams): Promise<string> {
   const res = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -153,11 +287,19 @@ async function callAnthropic({ endpoint, apiKey, model, system, user }) {
     const errText = await res.text().catch(() => "");
     throw new Error(`Anthropic HTTP ${res.status}: ${errText.slice(0, 220)}`);
   }
-  const data = await res.json();
-  return data?.content?.map((c) => c.text || "").join("") || "";
+  const data = (await res.json()) as {
+    content?: Array<{ text?: string }>;
+  };
+  return data?.content?.map((c) => c.text ?? "").join("") ?? "";
 }
 
-async function callGemini({ endpoint, apiKey, model, system, user }) {
+async function callGemini({
+  endpoint,
+  apiKey,
+  model,
+  system,
+  user,
+}: ProviderCallParams): Promise<string> {
   const base = endpoint.replace(/\/+$/, "");
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
@@ -176,77 +318,12 @@ async function callGemini({ endpoint, apiKey, model, system, user }) {
     const errText = await res.text().catch(() => "");
     throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 220)}`);
   }
-  const data = await res.json();
-  return data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
-}
-
-export function buildWebHandoffPrompt(opts) {
-  const { system, user } = buildPrompts(opts);
-  return `${system}\n\n---\n\n${user}\n\nRespond with ONLY the JSON object (you may wrap it in a \`\`\`json code fence for easy copying).`;
-}
-
-function normalizeKey(str) {
-  return String(str || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-export function resolveCatalogEntry(rawIdOrName, catalog) {
-  const raw = String(rawIdOrName || "").trim();
-  if (!raw) return null;
-  const exact = catalog.entries.find((e) => e.id === raw);
-  if (exact) return exact;
-
-  const norm = normalizeKey(raw);
-  if (!norm) return null;
-
-  for (const e of catalog.entries) {
-    if (normalizeKey(e.id) === norm || normalizeKey(e.name) === norm) return e;
-    if ((e.aliases || []).some((a) => normalizeKey(a) === norm)) return e;
-  }
-  for (const e of catalog.entries) {
-    const eName = normalizeKey(e.name);
-    if (eName.includes(norm) || norm.includes(eName)) return e;
-    if ((e.aliases || []).some((a) => {
-      const na = normalizeKey(a);
-      return na.length >= 6 && (na.includes(norm) || norm.includes(na));
-    })) {
-      return e;
-    }
-  }
-  return null;
-}
-
-export function hydrateAnalysisPayload(
-  rawText,
-  catalog,
-  { engine = "web-handoff", deepScan = false } = {}
-) {
-  const parsed = extractJsonObject(rawText);
-  const catalogById = new Map(catalog.entries.map((e) => [e.id, e]));
-
-  const seenIds = new Set();
-  const findings = [];
-  for (const f of Array.isArray(parsed.findings) ? parsed.findings : []) {
-    if (!f || typeof f.quote !== "string" || f.quote.trim().length < 6) continue;
-    const matched = resolveCatalogEntry(f.id || f.name, catalog);
-    if (!matched || seenIds.has(matched.id)) continue;
-    seenIds.add(matched.id);
-    findings.push(hydrateFindingFromCatalog({ ...f, id: matched.id }, catalogById));
-    if (findings.length >= (deepScan ? 8 : 5)) break;
-  }
-
-  return {
-    engine,
-    genre: parsed.genre || "Article / Web Page",
-    clean: Boolean(parsed.clean) || findings.length === 0,
-    what_works_well: parsed.what_works_well || "",
-    synthesis:
-      parsed.synthesis ||
-      (findings.length === 0 ? "No strong bias signals found." : ""),
-    findings,
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
+  return (
+    data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? ""
+  );
 }
 
 export async function runLLMAnalysis({
@@ -258,9 +335,18 @@ export async function runLLMAnalysis({
   deepScan = false,
   catalog,
   settings,
-}) {
-  const provider = settings?.provider || "openai";
-  const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.openai;
+}: {
+  text: string;
+  title?: string;
+  url?: string;
+  lens?: Lens;
+  socratic?: boolean;
+  deepScan?: boolean;
+  catalog: CompiledCatalog;
+  settings: Partial<ExtensionSettings>;
+}): Promise<AnalysisResult> {
+  const provider: ProviderId = settings?.provider ?? "openai";
+  const defaults = PROVIDER_DEFAULTS[provider] ?? PROVIDER_DEFAULTS.openai;
   const endpoint = (settings?.endpoint || defaults.endpoint).trim();
   const model = (settings?.model || defaults.model).trim();
   const apiKey = (settings?.apiKey || "").trim();
@@ -279,7 +365,7 @@ export async function runLLMAnalysis({
     catalog,
   });
 
-  let rawContent;
+  let rawContent: string;
   if (provider === "anthropic") {
     rawContent = await callAnthropic({ endpoint, apiKey, model, system, user });
   } else if (provider === "gemini") {

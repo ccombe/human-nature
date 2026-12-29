@@ -1,40 +1,55 @@
 // SPDX-License-Identifier: MIT
 // On-demand content bridge injected strictly via activeTab / per-site permission + chrome.scripting.
-// Extracts page/selection text and highlights matched findings inline in the page HTML
-// with numbered reference pills [1] and hover/click citation popovers.
+// NOTE: Uses `import type` ONLY so tsc emits a standalone classic script IIFE with zero ES imports.
+
+import type {
+  EvidenceGrade,
+  ExtractedPage,
+  HighlightResult,
+  HydratedFinding,
+  PageBridgeMessage,
+} from "./types.js";
+
+interface BridgeWindow extends Window {
+  __hnPageBridgeAlive?: () => boolean;
+  __hnPageBridgeTeardown?: () => void;
+}
+
+interface TextMapEntry {
+  node: Text;
+  offset: number;
+}
+
+interface WordSpan {
+  word: string;
+  start: number;
+  end: number;
+}
+
+interface DocumentIndex {
+  norm: string;
+  map: Array<TextMapEntry | null>;
+  words: WordSpan[];
+}
 
 (() => {
-  // If an active bridge from this exact extension instance is already listening, keep it.
-  // If the extension was reloaded (old chrome.runtime.id became undefined), replace cleanly.
-  if (typeof window.__hnPageBridgeAlive === "function") {
+  const win = window as BridgeWindow;
+  if (typeof win.__hnPageBridgeAlive === "function") {
     try {
-      if (window.__hnPageBridgeAlive()) return;
+      if (win.__hnPageBridgeAlive()) return;
     } catch {
-      // Old context invalidated; proceed to reinstall cleanly.
+      // Old extension context invalidated; reinstall cleanly.
     }
     try {
-      window.__hnPageBridgeTeardown?.();
+      win.__hnPageBridgeTeardown?.();
     } catch {}
   }
 
   const STYLE_ID = "hn-highlight-styles";
   const POPOVER_ID = "hn-floating-popover";
   const SKIP_TAGS = new Set([
-    "SCRIPT",
-    "STYLE",
-    "NOSCRIPT",
-    "TEXTAREA",
-    "INPUT",
-    "SELECT",
-    "OPTION",
-    "CODE",
-    "PRE",
-    "SVG",
-    "MATH",
-    "CANVAS",
-    "IFRAME",
-    "NAV",
-    "FOOTER",
+    "SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION",
+    "CODE", "PRE", "SVG", "MATH", "CANVAS", "IFRAME", "NAV", "FOOTER",
   ]);
   const BLOCK_TAGS = new Set([
     "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
@@ -43,12 +58,12 @@
     "TR", "UL",
   ]);
 
-  let activeFindings = [];
-  let popoverEl = null;
-  let popoverHideTimer = null;
+  let activeFindings: HydratedFinding[] = [];
+  let popoverEl: HTMLDivElement | null = null;
+  let popoverHideTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function ensureStyles() {
-    let style = document.getElementById(STYLE_ID);
+  function ensureStyles(): void {
+    let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
     if (!style) {
       style = document.createElement("style");
       style.id = STYLE_ID;
@@ -124,60 +139,31 @@
         gap: 8px;
         margin-bottom: 6px;
       }
-      #${POPOVER_ID} .hn-pop-title {
-        font-weight: 700;
-        font-size: 13px;
-        color: #0f172a;
-      }
+      #${POPOVER_ID} .hn-pop-title { font-weight: 700; font-size: 13px; color: #0f172a; }
       #${POPOVER_ID} .hn-pop-badge {
-        font-size: 10px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        padding: 2px 6px;
-        border-radius: 999px;
-        white-space: nowrap;
+        font-size: 10px; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.03em; padding: 2px 6px; border-radius: 999px; white-space: nowrap;
       }
       #${POPOVER_ID} .hn-pop-badge.robust { background: #d1fae5; color: #065f46; }
       #${POPOVER_ID} .hn-pop-badge.context-dependent { background: #fef3c7; color: #92400e; }
       #${POPOVER_ID} .hn-pop-badge.contested-or-failed { background: #ffe4e6; color: #9f1239; }
-      #${POPOVER_ID} .hn-pop-body {
-        color: #334155;
-        margin: 0 0 8px 0;
-      }
+      #${POPOVER_ID} .hn-pop-body { color: #334155; margin: 0 0 8px 0; }
       #${POPOVER_ID} .hn-pop-cite {
-        font-size: 11px;
-        color: #475569;
-        border-top: 1px solid #f1f5f9;
-        padding-top: 6px;
-        margin-bottom: 8px;
-        word-break: break-word;
+        font-size: 11px; color: #475569; border-top: 1px solid #f1f5f9;
+        padding-top: 6px; margin-bottom: 8px; word-break: break-word;
       }
-      #${POPOVER_ID} .hn-pop-cite a {
-        color: #be123c;
-        text-decoration: underline;
-      }
-      #${POPOVER_ID} .hn-pop-actions {
-        display: flex;
-        justify-content: flex-end;
-      }
+      #${POPOVER_ID} .hn-pop-cite a { color: #be123c; text-decoration: underline; }
+      #${POPOVER_ID} .hn-pop-actions { display: flex; justify-content: flex-end; }
       #${POPOVER_ID} .hn-pop-btn {
-        background: #0f172a;
-        color: #ffffff;
-        border: none;
-        border-radius: 6px;
-        padding: 4px 9px;
-        font-size: 11px;
-        font-weight: 600;
-        cursor: pointer;
+        background: #0f172a; color: #ffffff; border: none; border-radius: 6px;
+        padding: 4px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
       }
     `;
   }
 
-  function ensurePopover() {
+  function ensurePopover(): HTMLDivElement {
     if (popoverEl && document.body.contains(popoverEl)) return popoverEl;
-    const existing = document.getElementById(POPOVER_ID);
-    if (existing) existing.remove();
+    document.getElementById(POPOVER_ID)?.remove();
     popoverEl = document.createElement("div");
     popoverEl.id = POPOVER_ID;
     popoverEl.setAttribute("role", "tooltip");
@@ -189,14 +175,14 @@
     return popoverEl;
   }
 
-  function scheduleHidePopover() {
+  function scheduleHidePopover(): void {
     if (popoverHideTimer) clearTimeout(popoverHideTimer);
     popoverHideTimer = setTimeout(() => {
       if (popoverEl) popoverEl.style.display = "none";
     }, 200);
   }
 
-  function showPopover(anchorEl, index) {
+  function showPopover(anchorEl: HTMLElement, index: number): void {
     const finding = activeFindings[index];
     if (!finding) return;
     if (popoverHideTimer) clearTimeout(popoverHideTimer);
@@ -211,7 +197,7 @@
     title.textContent = `[${index + 1}] ${finding.name || finding.id}`;
 
     const badge = document.createElement("span");
-    const grade = finding.evidence_grade || "context-dependent";
+    const grade: EvidenceGrade = finding.evidence_grade ?? "context-dependent";
     badge.className = `hn-pop-badge ${grade}`;
     badge.textContent = grade;
 
@@ -220,7 +206,7 @@
 
     const body = document.createElement("p");
     body.className = "hn-pop-body";
-    body.textContent = finding.explanation || finding.mechanism || "";
+    body.textContent = finding.explanation || "";
     pop.appendChild(body);
 
     if (finding.primary_citation) {
@@ -267,7 +253,7 @@
     pop.style.left = `${left}px`;
   }
 
-  function clearHighlights() {
+  function clearHighlights(): void {
     document.querySelectorAll("sup.hn-ref-pill").forEach((el) => el.remove());
     document.querySelectorAll("mark.hn-mark").forEach((mark) => {
       const parent = mark.parentNode;
@@ -280,7 +266,7 @@
     activeFindings = [];
   }
 
-  function normalizeChar(ch) {
+  function normalizeChar(ch: string): string {
     if (ch === "\u2018" || ch === "\u2019" || ch === "\u2032") return "'";
     if (ch === "\u201C" || ch === "\u201D" || ch === "\u2033") return '"';
     if (ch === "\u2013" || ch === "\u2014") return "-";
@@ -288,11 +274,11 @@
     return ch.toLowerCase();
   }
 
-  function normalizeString(str) {
+  function normalizeString(str: string): string {
     let out = "";
     let prevSpace = true;
     for (let i = 0; i < str.length; i++) {
-      const c = normalizeChar(str[i]);
+      const c = normalizeChar(str[i] ?? "");
       if (c === " ") {
         if (!prevSpace) {
           out += " ";
@@ -306,7 +292,7 @@
     return out.trim();
   }
 
-  function isElementVisible(el) {
+  function isElementVisible(el: Element | null): boolean {
     if (!el || !el.isConnected) return false;
     if (el === document.body || el === document.documentElement) return true;
     const style = window.getComputedStyle(el);
@@ -315,7 +301,7 @@
     return rect.width > 0 || rect.height > 0;
   }
 
-  function nearestBlockAncestor(node) {
+  function nearestBlockAncestor(node: Node): Element {
     let el = node.parentElement;
     while (el && el !== document.body) {
       if (BLOCK_TAGS.has(el.tagName)) return el;
@@ -324,8 +310,8 @@
     return document.body;
   }
 
-  function collectVisibleTextNodes(root) {
-    const nodes = [];
+  function collectVisibleTextNodes(root: Element): Text[] {
+    const nodes: Text[] = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -346,26 +332,20 @@
           : NodeFilter.FILTER_REJECT;
       },
     });
-    let n;
-    while ((n = walker.nextNode())) nodes.push(n);
+    let n: Node | null;
+    while ((n = walker.nextNode())) nodes.push(n as Text);
     return nodes;
   }
 
-  /**
-   * Builds TWO synchronized indexes over all visible text nodes in `root`:
-   * 1. `norm` + `normMap`: whitespace/quote normalized text (NO fake spaces between inline tags!)
-   * 2. `words`: array of `{ word, startNorm, endNorm }` for punctuation-insensitive & fuzzy matching
-   */
-  function buildDocumentIndex(root) {
+  function buildDocumentIndex(root: Element): DocumentIndex {
     const textNodes = collectVisibleTextNodes(root);
     let norm = "";
-    const map = [];
+    const map: Array<TextMapEntry | null> = [];
     let prevSpace = true;
-    let prevBlock = null;
+    let prevBlock: Element | null = null;
 
     for (const node of textNodes) {
       const block = nearestBlockAncestor(node);
-      // Insert a separating space ONLY when crossing into a new block element.
       if (prevBlock && block !== prevBlock && !prevSpace) {
         norm += " ";
         map.push(null);
@@ -373,9 +353,9 @@
       }
       prevBlock = block;
 
-      const val = node.nodeValue;
+      const val = node.nodeValue ?? "";
       for (let i = 0; i < val.length; i++) {
-        const c = normalizeChar(val[i]);
+        const c = normalizeChar(val[i] ?? "");
         if (c === " ") {
           if (!prevSpace) {
             norm += " ";
@@ -390,10 +370,9 @@
       }
     }
 
-    // Build alphanumeric word list referencing exact positions in `norm` / `map`
-    const words = [];
+    const words: WordSpan[] = [];
     const wordRx = /[a-z0-9]+/g;
-    let m;
+    let m: RegExpExecArray | null;
     while ((m = wordRx.exec(norm))) {
       words.push({
         word: m[0],
@@ -405,25 +384,20 @@
     return { norm, map, words };
   }
 
-  function tokenizeWords(str) {
-    return (normalizeString(str).match(/[a-z0-9]+/g) || []);
+  function tokenizeWords(str: string): string[] {
+    return normalizeString(str).match(/[a-z0-9]+/g) ?? [];
   }
 
-  /**
-   * 4-tier resilient quote locator returning `{ start, end }` in `docIndex.norm`:
-   * Tier 1: Exact normalized substring
-   * Tier 2: Exact punctuation-insensitive word sequence
-   * Tier 3: Longest exact sub-sequence (5+ words) if model ellipsized/trimmed quote
-   * Tier 4: Best sliding word-overlap window (>= 55% content-word overlap)
-   */
-  function findQuoteRange(rawQuote, docIndex) {
+  function findQuoteRange(
+    rawQuote: string,
+    docIndex: DocumentIndex
+  ): { start: number; end: number } | null {
     const cleaned = String(rawQuote || "")
       .replace(/^[>"'\u201C\u2018\s]+|[>"'\u201D\u2019\s]+$/g, "")
       .trim();
     const target = normalizeString(cleaned);
     if (target.length < 6) return null;
 
-    // Tier 1: Exact normalized substring
     const exactPos = docIndex.norm.indexOf(target);
     if (exactPos !== -1) {
       return { start: exactPos, end: exactPos + target.length };
@@ -433,45 +407,37 @@
     const dWords = docIndex.words;
     if (qWords.length === 0 || dWords.length === 0) return null;
 
-    // Helper: find contiguous exact word sequence `needle` in `dWords`
-    const findWordSeq = (needle) => {
+    const findWordSeq = (needle: string[]): { start: number; end: number } | null => {
       if (needle.length === 0 || needle.length > dWords.length) return null;
       const first = needle[0];
       for (let i = 0; i <= dWords.length - needle.length; i++) {
-        if (dWords[i].word !== first) continue;
+        if (dWords[i]?.word !== first) continue;
         let ok = true;
         for (let j = 1; j < needle.length; j++) {
-          if (dWords[i + j].word !== needle[j]) {
+          if (dWords[i + j]?.word !== needle[j]) {
             ok = false;
             break;
           }
         }
         if (ok) {
-          return {
-            start: dWords[i].start,
-            end: dWords[i + needle.length - 1].end,
-          };
+          const firstSpan = dWords[i];
+          const lastSpan = dWords[i + needle.length - 1];
+          if (firstSpan && lastSpan) {
+            return { start: firstSpan.start, end: lastSpan.end };
+          }
         }
       }
       return null;
     };
 
-    // Tier 2: Exact word sequence (ignores curly quotes, em-dashes, commas, periods)
     const exactWordMatch = findWordSeq(qWords);
     if (exactWordMatch) return exactWordMatch;
 
-    // Tier 3: Prefix / suffix / ellipsis-split contiguous anchor (down to 4 words)
     if (qWords.length >= 5) {
-      const tryLengths = [
-        Math.min(12, qWords.length - 1),
-        8,
-        6,
-        5,
-        4,
-      ].filter((n, idx, arr) => n >= 4 && n < qWords.length && arr.indexOf(n) === idx);
-
+      const tryLengths = [Math.min(12, qWords.length - 1), 8, 6, 5, 4].filter(
+        (n, idx, arr) => n >= 4 && n < qWords.length && arr.indexOf(n) === idx
+      );
       for (const len of tryLengths) {
-        // Try prefix, middle, and suffix slices
         const starts = [0, Math.floor((qWords.length - len) / 2), qWords.length - len];
         for (const s of starts) {
           const hit = findWordSeq(qWords.slice(s, s + len));
@@ -480,7 +446,6 @@
       }
     }
 
-    // Tier 4: Best sliding window overlap for minor model paraphrasing
     const STOP = new Set([
       "the", "and", "for", "that", "this", "with", "from", "are", "was", "were",
       "have", "has", "had", "not", "but", "you", "your", "our", "its", "can",
@@ -497,10 +462,10 @@
 
     for (let i = 0; i <= dWords.length - winSize; i++) {
       let hits = 0;
-      const seen = new Set();
+      const seen = new Set<string>();
       for (let j = i; j < i + winSize; j++) {
-        const w = dWords[j].word;
-        if (targetSet.has(w) && !seen.has(w)) {
+        const w = dWords[j]?.word;
+        if (w && targetSet.has(w) && !seen.has(w)) {
           seen.add(w);
           hits++;
         }
@@ -514,23 +479,24 @@
     }
 
     if (bestScore >= 0.55 && bestStart !== -1) {
-      return {
-        start: dWords[bestStart].start,
-        end: dWords[bestEnd].end,
-      };
+      const sSpan = dWords[bestStart];
+      const eSpan = dWords[bestEnd];
+      if (sSpan && eSpan) return { start: sSpan.start, end: eSpan.end };
     }
-
     return null;
   }
 
-  /**
-   * Safely wraps each text-node slice using `splitText()` (never throws on complex ranges).
-   */
-  function wrapRange(map, startIdx, endIdx, findingIndex, grade) {
-    const segments = [];
+  function wrapRange(
+    map: Array<TextMapEntry | null>,
+    startIdx: number,
+    endIdx: number,
+    findingIndex: number,
+    grade: EvidenceGrade
+  ): boolean {
+    const segments: Array<{ node: Text; start: number; end: number }> = [];
     for (let i = startIdx; i < endIdx; i++) {
       const entry = map[i];
-      if (!entry || !entry.node) continue;
+      if (!entry?.node) continue;
       const last = segments[segments.length - 1];
       if (last && last.node === entry.node && entry.offset >= last.end) {
         last.end = entry.offset + 1;
@@ -539,18 +505,19 @@
       }
     }
 
-    let lastMark = null;
+    let lastMark: HTMLElement | null = null;
     for (let s = segments.length - 1; s >= 0; s--) {
       const seg = segments[s];
+      if (!seg) continue;
       const node = seg.node;
-      if (!node || !node.parentNode) continue;
-      const len = node.nodeValue.length;
+      if (!node?.parentNode) continue;
+      const len = node.nodeValue?.length ?? 0;
       const start = Math.max(0, Math.min(seg.start, len));
       const end = Math.max(start, Math.min(seg.end, len));
       if (start >= end) continue;
 
       try {
-        let targetNode = node;
+        let targetNode: Text = node;
         if (end < len) targetNode.splitText(end);
         if (start > 0) targetNode = targetNode.splitText(start);
 
@@ -569,7 +536,7 @@
             .catch(() => {});
         });
 
-        targetNode.parentNode.insertBefore(mark, targetNode);
+        targetNode.parentNode?.insertBefore(mark, targetNode);
         mark.appendChild(targetNode);
         if (s === segments.length - 1) lastMark = mark;
       } catch (err) {
@@ -577,7 +544,7 @@
       }
     }
 
-    if (lastMark && lastMark.parentNode) {
+    if (lastMark?.parentNode) {
       const pill = document.createElement("sup");
       pill.className = "hn-ref-pill";
       pill.dataset.hnIndex = String(findingIndex);
@@ -600,19 +567,18 @@
     return false;
   }
 
-  function applyHighlights(findings) {
+  function applyHighlights(findings: HydratedFinding[]): HighlightResult {
     clearHighlights();
     ensureStyles();
     activeFindings = Array.isArray(findings) ? findings : [];
 
-    const matchedIndices = [];
-    const primaryRoot =
-      document.querySelector("article") ||
-      document.querySelector("main") ||
-      document.querySelector('[role="main"]') ||
+    const matchedIndices: number[] = [];
+    const primaryRoot: Element =
+      document.querySelector("article") ??
+      document.querySelector("main") ??
+      document.querySelector('[role="main"]') ??
       document.body;
 
-    // Re-index cleanly before each finding because splitText mutates text nodes.
     activeFindings.forEach((finding, idx) => {
       const roots =
         primaryRoot === document.body ? [document.body] : [primaryRoot, document.body];
@@ -626,7 +592,7 @@
             range.start,
             range.end,
             idx,
-            finding.evidence_grade || "context-dependent"
+            finding.evidence_grade ?? "context-dependent"
           );
           if (ok) {
             matchedIndices.push(idx);
@@ -640,9 +606,11 @@
       }
     });
 
-    // Gently scroll the first highlight into view if none are currently visible.
-    if (matchedIndices.length > 0) {
-      const firstMark = document.querySelector(`mark.hn-mark[data-hn-index="${matchedIndices[0]}"]`);
+    const firstIdx = matchedIndices[0];
+    if (firstIdx !== undefined) {
+      const firstMark = document.querySelector<HTMLElement>(
+        `mark.hn-mark[data-hn-index="${firstIdx}"]`
+      );
       if (firstMark) {
         const rect = firstMark.getBoundingClientRect();
         if (rect.top < 0 || rect.bottom > window.innerHeight) {
@@ -654,11 +622,15 @@
     return { matchedCount: matchedIndices.length, matchedIndices };
   }
 
-  function scrollToHighlight(index) {
-    const target = document.querySelector(`mark.hn-mark[data-hn-index="${index}"]`);
+  function scrollToHighlight(index: number): { found: boolean } {
+    const target = document.querySelector<HTMLElement>(
+      `mark.hn-mark[data-hn-index="${index}"]`
+    );
     if (!target) return { found: false };
     target.scrollIntoView({ behavior: "smooth", block: "center" });
-    document.querySelectorAll("mark.hn-mark.hn-pulse").forEach((m) => m.classList.remove("hn-pulse"));
+    document
+      .querySelectorAll("mark.hn-mark.hn-pulse")
+      .forEach((m) => m.classList.remove("hn-pulse"));
     document.querySelectorAll(`mark.hn-mark[data-hn-index="${index}"]`).forEach((m) => {
       m.classList.add("hn-pulse");
       setTimeout(() => m.classList.remove("hn-pulse"), 1800);
@@ -667,24 +639,24 @@
     return { found: true };
   }
 
-  function extractPageContent() {
-    const selection = (window.getSelection()?.toString() || "").trim();
-    const root =
-      document.querySelector("article") ||
-      document.querySelector("main") ||
-      document.querySelector('[role="main"]') ||
+  function extractPageContent(): ExtractedPage {
+    const selection = (window.getSelection()?.toString() ?? "").trim();
+    const root: Element =
+      document.querySelector("article") ??
+      document.querySelector("main") ??
+      document.querySelector('[role="main"]') ??
       document.body;
 
     const blocks = Array.from(
-      root.querySelectorAll("h1, h2, h3, h4, p, li, blockquote, figcaption")
+      root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, p, li, blockquote, figcaption")
     ).filter((el) => {
       if (el.closest("nav, footer, aside, script, style, noscript")) return false;
       if (el.id === POPOVER_ID || el.closest(`#${POPOVER_ID}`)) return false;
       return isElementVisible(el);
     });
 
-    const seen = new Set();
-    const paragraphs = [];
+    const seen = new Set<string>();
+    const paragraphs: string[] = [];
     for (const el of blocks) {
       const txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
       if (txt.length < 15 || seen.has(txt)) continue;
@@ -695,7 +667,7 @@
     const fullText =
       paragraphs.length > 0
         ? paragraphs.join("\n\n")
-        : (root.innerText || "").replace(/\n{3,}/g, "\n\n").trim();
+        : ((root as HTMLElement).innerText || "").replace(/\n{3,}/g, "\n\n").trim();
 
     return {
       title: document.title || "",
@@ -706,7 +678,11 @@
     };
   }
 
-  function handleMessage(msg, _sender, sendResponse) {
+  function handleMessage(
+    msg: PageBridgeMessage,
+    _sender: chrome.runtime.MessageSender,
+    sendResponse: (response: unknown) => void
+  ): boolean | void {
     if (!msg || typeof msg.type !== "string") return;
     if (msg.type === "HN_EXTRACT") {
       sendResponse(extractPageContent());
@@ -729,8 +705,8 @@
 
   chrome.runtime.onMessage.addListener(handleMessage);
 
-  window.__hnPageBridgeAlive = () => Boolean(chrome.runtime?.id);
-  window.__hnPageBridgeTeardown = () => {
+  win.__hnPageBridgeAlive = () => Boolean(chrome.runtime?.id);
+  win.__hnPageBridgeTeardown = () => {
     try {
       chrome.runtime.onMessage.removeListener(handleMessage);
     } catch {}

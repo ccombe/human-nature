@@ -2,10 +2,12 @@
 // MV3 service worker: side panel activation, right-click context menus,
 // and lightweight message relay between active tab highlights and the side panel.
 
+import type { PendingIntent, RuntimeBroadcastMessage } from "./types.js";
+
 const MENU_ANALYZE_SELECTION = "hn-analyze-selection";
 const MENU_ANALYZE_PAGE = "hn-analyze-page";
 
-function registerContextMenus() {
+function registerContextMenus(): void {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_ANALYZE_SELECTION,
@@ -22,27 +24,24 @@ function registerContextMenus() {
 
 chrome.runtime.onInstalled.addListener(() => {
   registerContextMenus();
-  if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-  }
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-  }
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id) return;
-  if (info.menuItemId !== MENU_ANALYZE_SELECTION && info.menuItemId !== MENU_ANALYZE_PAGE) {
+  if (
+    info.menuItemId !== MENU_ANALYZE_SELECTION &&
+    info.menuItemId !== MENU_ANALYZE_PAGE
+  ) {
     return;
   }
 
   // Open side panel synchronously within the user-gesture callback.
-  if (chrome.sidePanel?.open) {
-    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-  }
+  chrome.sidePanel?.open({ tabId: tab.id }).catch(() => {});
 
   // Pre-inject the page bridge immediately while the context-menu activeTab grant is fresh.
   if (tab.url && /^https?:/i.test(tab.url)) {
@@ -51,34 +50,31 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       .catch(() => {});
   }
 
-  const intent = {
+  const intent: PendingIntent = {
     mode: info.menuItemId === MENU_ANALYZE_SELECTION ? "selection" : "page",
-    selectionText: info.selectionText || "",
+    selectionText: info.selectionText ?? "",
     tabId: tab.id,
-    url: tab.url || info.pageUrl || "",
-    title: tab.title || "",
+    url: tab.url ?? info.pageUrl ?? "",
+    title: tab.title ?? "",
     createdAt: Date.now(),
   };
 
-  // Persist briefly in session storage so a freshly opening side panel
-  // picks it up cleanly even if it wasn't listening yet.
-  const store = chrome.storage.session || chrome.storage.local;
+  const store = chrome.storage.session ?? chrome.storage.local;
   store.set({ hnPendingIntent: intent }, () => {
-    chrome.runtime.sendMessage({ type: "HN_PENDING_INTENT", intent }).catch(() => {
-      // Side panel may still be initializing; it will read hnPendingIntent on mount.
+    const msg: RuntimeBroadcastMessage = { type: "HN_PENDING_INTENT", intent };
+    chrome.runtime.sendMessage(msg).catch(() => {
+      // Side panel may still be initializing; it reads hnPendingIntent on mount.
     });
   });
 });
 
-// Relay page highlight clicks back to the side panel.
-chrome.runtime.onMessage.addListener((msg, sender) => {
+chrome.runtime.onMessage.addListener((msg: RuntimeBroadcastMessage, sender) => {
   if (msg?.type === "HN_PAGE_HIGHLIGHT_CLICKED") {
-    chrome.runtime
-      .sendMessage({
-        type: "HN_FOCUS_CARD",
-        index: msg.index,
-        tabId: sender?.tab?.id ?? null,
-      })
-      .catch(() => {});
+    const relay: RuntimeBroadcastMessage = {
+      type: "HN_FOCUS_CARD",
+      index: msg.index,
+      tabId: sender?.tab?.id ?? null,
+    };
+    chrome.runtime.sendMessage(relay).catch(() => {});
   }
 });

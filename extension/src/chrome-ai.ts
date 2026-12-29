@@ -4,18 +4,31 @@
 // AbortController cancellation/timeout, and catalog.json DOI hydration.
 
 import { hydrateAnalysisPayload } from "./llm.js";
+import type {
+  AnalysisResult,
+  ChromeAIAvailability,
+  ChromeAIStatusValue,
+  CompiledCatalog,
+  LanguageModelAPI,
+  LanguageModelCreateOptions,
+  LanguageModelSession,
+  Lens,
+} from "./types.js";
 
-function getLanguageModelApi() {
-  if (typeof globalThis.LanguageModel === "object" || typeof globalThis.LanguageModel === "function") {
-    return globalThis.LanguageModel;
-  }
-  if (globalThis.ai?.languageModel) {
-    return globalThis.ai.languageModel;
-  }
-  return null;
+interface ChromeAIGlobal {
+  LanguageModel?: LanguageModelAPI;
+  ai?: { languageModel?: LanguageModelAPI };
 }
 
-export async function checkChromeAIAvailability() {
+function getLanguageModelApi(): LanguageModelAPI | null {
+  const g = globalThis as unknown as ChromeAIGlobal;
+  if (typeof g.LanguageModel === "object" || typeof g.LanguageModel === "function") {
+    return g.LanguageModel ?? null;
+  }
+  return g.ai?.languageModel ?? null;
+}
+
+export async function checkChromeAIAvailability(): Promise<ChromeAIAvailability> {
   const api = getLanguageModelApi();
   if (!api) {
     return {
@@ -26,7 +39,7 @@ export async function checkChromeAIAvailability() {
   }
 
   try {
-    let rawStatus;
+    let rawStatus: string | undefined;
     if (typeof api.availability === "function") {
       try {
         rawStatus = await api.availability({
@@ -41,7 +54,7 @@ export async function checkChromeAIAvailability() {
       rawStatus = caps?.available;
     }
 
-    const map = {
+    const map: Record<string, ChromeAIStatusValue> = {
       available: "available",
       readily: "available",
       downloadable: "downloadable",
@@ -50,7 +63,7 @@ export async function checkChromeAIAvailability() {
       unavailable: "unavailable",
       no: "unavailable",
     };
-    const status = map[rawStatus] || "unavailable";
+    const status: ChromeAIStatusValue = (rawStatus && map[rawStatus]) || "unavailable";
     return {
       supported: status !== "unavailable",
       status,
@@ -67,12 +80,17 @@ export async function checkChromeAIAvailability() {
     return {
       supported: false,
       status: "unavailable",
-      reason: err?.message || "Could not query Chrome Built-in AI availability.",
+      reason:
+        err instanceof Error
+          ? err.message
+          : "Could not query Chrome Built-in AI availability.",
     };
   }
 }
 
-export async function prepareChromeAIModel(onProgress) {
+export async function prepareChromeAIModel(
+  onProgress?: (pct: number) => void
+): Promise<ChromeAIAvailability> {
   const api = getLanguageModelApi();
   if (!api || typeof api.create !== "function") {
     throw new Error("Chrome Built-in AI (LanguageModel) is not available.");
@@ -83,24 +101,20 @@ export async function prepareChromeAIModel(onProgress) {
     monitor(m) {
       m.addEventListener("downloadprogress", (e) => {
         if (typeof onProgress === "function") {
-          onProgress(Math.round((e.loaded || 0) * 100));
+          onProgress(Math.round((e.loaded ?? 0) * 100));
         }
       });
     },
   });
-  if (typeof session?.destroy === "function") session.destroy();
+  session.destroy?.();
   return checkChromeAIAvailability();
 }
 
-// Keep the catalog list super compact (~250 tokens) so Gemini Nano's ~4K token
-// on-device context window stays fast and responsive.
-function buildCompactNanoCatalog(catalog) {
+function buildCompactNanoCatalog(catalog: CompiledCatalog): string {
   return catalog.entries.map((e) => e.id).join(", ");
 }
 
-// Intentionally lean JSON Schema (no 44-item enum!) so Chrome's on-device
-// constrained decoder compiles immediately without hanging.
-function buildLeanNanoSchema(maxFindings) {
+function buildLeanNanoSchema(maxFindings: number): Record<string, unknown> {
   return {
     type: "object",
     properties: {
@@ -128,8 +142,20 @@ function buildLeanNanoSchema(maxFindings) {
   };
 }
 
-async function runSessionPrompt(session, promptText, { schema, signal, onChunk }) {
-  const opts = {};
+async function runSessionPrompt(
+  session: LanguageModelSession,
+  promptText: string,
+  {
+    schema,
+    signal,
+    onChunk,
+  }: {
+    schema: Record<string, unknown> | null;
+    signal?: AbortSignal;
+    onChunk?: (chars: number) => void;
+  }
+): Promise<string> {
+  const opts: { responseConstraint?: Record<string, unknown>; signal?: AbortSignal } = {};
   if (schema) opts.responseConstraint = schema;
   if (signal) opts.signal = signal;
 
@@ -137,14 +163,12 @@ async function runSessionPrompt(session, promptText, { schema, signal, onChunk }
     const stream = session.promptStreaming(promptText, opts);
     let accumulated = "";
     for await (const chunk of stream) {
-      // Chrome's promptStreaming yields deltas in modern builds or cumulative
-      // strings in older experimental builds — handle both cleanly.
       if (chunk.startsWith(accumulated) && accumulated.length > 0) {
         accumulated = chunk;
       } else {
         accumulated += chunk;
       }
-      if (typeof onChunk === "function") onChunk(accumulated.length);
+      onChunk?.(accumulated.length);
     }
     return accumulated;
   }
@@ -152,10 +176,6 @@ async function runSessionPrompt(session, promptText, { schema, signal, onChunk }
   return session.prompt(promptText, opts);
 }
 
-/**
- * Runs on-device Gemini Nano analysis inside Chrome with live streaming status,
- * AbortController timeout/cancel, and automatic catalog.json DOI hydration.
- */
 export async function runChromeAIAnalysis({
   text,
   title = "",
@@ -167,7 +187,18 @@ export async function runChromeAIAnalysis({
   onStage,
   signal,
   timeoutMs = 75000,
-}) {
+}: {
+  text: string;
+  title?: string;
+  lens?: Lens;
+  socratic?: boolean;
+  deepScan?: boolean;
+  catalog: CompiledCatalog;
+  onProgress?: (pct: number) => void;
+  onStage?: (stage: string) => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<AnalysisResult> {
   const api = getLanguageModelApi();
   if (!api || typeof api.create !== "function") {
     throw new Error("Chrome Built-in AI (LanguageModel) is not available in this browser.");
@@ -194,20 +225,26 @@ export async function runChromeAIAnalysis({
 
   const controller = new AbortController();
   const timer = setTimeout(() => {
-    controller.abort(new Error("Gemini Nano timed out after 75s on this page. Try highlighting a shorter section or using Offline Pre-Scan."));
+    controller.abort(
+      new Error(
+        "Gemini Nano timed out after 75s on this page. Try highlighting a shorter section or using Offline Pre-Scan."
+      )
+    );
   }, timeoutMs);
 
-  const forwardAbort = () => controller.abort(signal?.reason || new Error("Cancelled by user."));
+  const forwardAbort = (): void => {
+    controller.abort(signal?.reason ?? new Error("Cancelled by user."));
+  };
   if (signal) {
     if (signal.aborted) forwardAbort();
     else signal.addEventListener("abort", forwardAbort, { once: true });
   }
 
-  let session;
+  let session: LanguageModelSession | undefined;
   try {
-    if (typeof onStage === "function") onStage("Starting Chrome Built-in AI (Gemini Nano) session...");
+    onStage?.("Starting Chrome Built-in AI (Gemini Nano) session...");
 
-    const createOpts = {
+    const createOpts: LanguageModelCreateOptions = {
       initialPrompts: [{ role: "system", content: systemPrompt }],
       expectedInputs: [{ type: "text", languages: ["en"] }],
       expectedOutputs: [{ type: "text", languages: ["en"] }],
@@ -216,9 +253,7 @@ export async function runChromeAIAnalysis({
       signal: controller.signal,
       monitor(m) {
         m.addEventListener("downloadprogress", (e) => {
-          if (typeof onProgress === "function") {
-            onProgress(Math.round((e.loaded || 0) * 100));
-          }
+          onProgress?.(Math.round((e.loaded ?? 0) * 100));
         });
       },
     };
@@ -226,7 +261,7 @@ export async function runChromeAIAnalysis({
     try {
       session = await api.create(createOpts);
     } catch (createErr) {
-      if (controller.signal.aborted) throw controller.signal.reason || createErr;
+      if (controller.signal.aborted) throw controller.signal.reason ?? createErr;
       session = await api.create({
         systemPrompt,
         temperature: 0.2,
@@ -234,26 +269,23 @@ export async function runChromeAIAnalysis({
       });
     }
 
-    // Keep prompt tightly budgeted (~2,800 chars default) for fast on-device inference.
     const maxChars = session?.inputQuota
       ? Math.min(4200, Math.max(1600, Math.floor((session.inputQuota - 700) * 2.4)))
       : 2800;
     const clipped = (text || "").trim().slice(0, maxChars);
 
     const userPrompt = `${title ? `Title: ${title}\n\n` : ""}Return ONLY valid JSON analyzing this text:\n"""\n${clipped}\n"""`;
-
     const leanSchema = buildLeanNanoSchema(maxFindings);
-    if (typeof onStage === "function") {
-      onStage(`Gemini Nano analyzing (~${clipped.split(/\s+/).length} words on-device)...`);
-    }
 
-    let rawOutput = "";
-    const onChunk = (len) => {
-      if (typeof onStage === "function") {
-        onStage(`Gemini Nano generating analysis (${len} chars)...`);
-      }
+    onStage?.(
+      `Gemini Nano analyzing (~${clipped.split(/\s+/).length} words on-device)...`
+    );
+
+    const onChunk = (len: number): void => {
+      onStage?.(`Gemini Nano generating analysis (${len} chars)...`);
     };
 
+    let rawOutput = "";
     try {
       rawOutput = await runSessionPrompt(session, userPrompt, {
         schema: leanSchema,
@@ -261,11 +293,8 @@ export async function runChromeAIAnalysis({
         onChunk,
       });
     } catch (promptErr) {
-      if (controller.signal.aborted) throw controller.signal.reason || promptErr;
-      // Fallback without responseConstraint if Chrome's constrained decoder rejected the schema
-      if (typeof onStage === "function") {
-        onStage("Retrying Gemini Nano in standard JSON mode...");
-      }
+      if (controller.signal.aborted) throw controller.signal.reason ?? promptErr;
+      onStage?.("Retrying Gemini Nano in standard JSON mode...");
       rawOutput = await runSessionPrompt(
         session,
         `${userPrompt}\n\nRespond with ONLY a JSON object: {"genre":"...","clean":false,"synthesis":"...","findings":[{"id":"...","quote":"...","cue":"...","explanation":"...","counter_frame":"...","socratic_question":"..."}]}`,
@@ -288,12 +317,10 @@ export async function runChromeAIAnalysis({
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", forwardAbort);
-    if (session && typeof session.destroy === "function") {
-      try {
-        session.destroy();
-      } catch {
-        // Ignore cleanup errors
-      }
+    try {
+      session?.destroy?.();
+    } catch {
+      // Ignore cleanup errors
     }
   }
 }
