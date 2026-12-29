@@ -62,12 +62,7 @@ jobs:
           files: ${{ steps.ver.outputs.zip_path }}
 
       - name: Publish to Chrome Web Store (when CHROME_* secrets are configured)
-        if: >-
-          (startsWith(github.ref, 'refs/tags/v') || inputs.publish_to_cws) &&
-          secrets.CHROME_EXTENSION_ID != '' &&
-          secrets.CHROME_CLIENT_ID != '' &&
-          secrets.CHROME_CLIENT_SECRET != '' &&
-          secrets.CHROME_REFRESH_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_to_cws
         env:
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
           CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
@@ -76,6 +71,10 @@ jobs:
           ZIP_PATH: ${{ steps.ver.outputs.zip_path }}
         run: |
           set -euo pipefail
+          if [ -z "${CHROME_EXTENSION_ID}" ] || [ -z "${CHROME_CLIENT_ID}" ] || [ -z "${CHROME_CLIENT_SECRET}" ] || [ -z "${CHROME_REFRESH_TOKEN}" ]; then
+            echo "Chrome Web Store secrets are not configured yet — skipping CWS publish."
+            exit 0
+          fi
           TOKEN=$(curl -sS -X POST "https://oauth2.googleapis.com/token" \
             -d "client_id=${CHROME_CLIENT_ID}" \
             -d "client_secret=${CHROME_CLIENT_SECRET}" \
