@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#e11d48"/>
+
+  <!-- Two symmetrical circular cycle arrows aligned seamlessly to arc curvature -->
+  <path d="M14.62 21.14 A20.5 20.5 0 0 1 48.15 19.38" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>
+  <path d="M46.34 15.48 L48.15 19.38 L43.93 18.56" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <path d="M49.38 42.86 A20.5 20.5 0 0 1 15.85 44.62" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>
+  <path d="M17.66 48.52 L15.85 44.62 L20.07 45.44" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Symmetrical brain silhouette (thin crisp strokes) -->
+  <path d="M32 21.5 C29.2 19.6 25.0 21.0 24.4 24.4 C21.6 25.2 20.2 28.0 21.3 30.8 C19.5 32.8 20.0 36.4 22.3 37.8 C22.0 41.2 25.2 43.6 28.5 42.8 C30.0 42.5 31.2 41.6 32 40.5 Z" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M32 21.5 C34.8 19.6 39.0 21.0 39.6 24.4 C42.4 25.2 43.8 28.0 42.7 30.8 C44.5 32.8 44.0 36.4 41.7 37.8 C42.0 41.2 38.8 43.6 35.5 42.8 C34.0 42.5 32.8 41.6 32 40.5 Z" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+
+  <!-- Left hemisphere cortical folds -->
+  <path d="M25.6 25.3 C27.6 24.6 29.2 25.8 29.0 27.6" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M22.8 30.2 C25.2 29.4 27.2 30.8 27.0 32.8 C26.8 34.0 25.4 34.6 24.2 34.2" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M28.6 31.5 C29.8 32.2 30.2 33.8 29.4 35.4" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M24.2 38.4 C26.0 37.6 27.8 38.2 28.8 39.6" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M29.4 24.0 C29.8 22.8 30.6 22.2 31.4 22.4" stroke="#ffffff" stroke-width="1.05" stroke-linecap="round"/>
+
+  <!-- Right hemisphere cortical folds -->
+  <path d="M38.4 25.3 C36.4 24.6 34.8 25.8 35.0 27.6" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M41.2 30.2 C38.8 29.4 36.8 30.8 37.0 32.8 C37.2 34.0 38.6 34.6 39.8 34.2" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M35.4 31.5 C34.2 32.2 33.8 33.8 34.6 35.4" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M39.8 38.4 C38.0 37.6 36.2 38.2 35.2 39.6" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M34.6 24.0 C34.2 22.8 33.4 22.2 32.6 22.4" stroke="#ffffff" stroke-width="1.05" stroke-linecap="round"/>
+</svg>

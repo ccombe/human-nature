@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>human-nature Coach</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="../icons/icon.svg" alt="" class="brand-icon" width="24" height="24" />
+        <div>
+          <h1 class="brand-title">human-nature</h1>
+          <p class="brand-sub">Behavioral science coach</p>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Views">
+        <button class="tab active" data-tab="analyze" role="tab" aria-selected="true">Analyze</button>
+        <button class="tab" data-tab="catalog" role="tab" aria-selected="false">Catalog</button>
+        <button class="tab" data-tab="settings" role="tab" aria-selected="false">Settings</button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <!-- ANALYZE VIEW -->
+      <section id="view-analyze" class="view active">
+        <div class="controls-card">
+          <div class="lens-group" role="radiogroup" aria-label="Coaching lens">
+            <button type="button" class="lens-btn active" data-lens="decode">Decode</button>
+            <button type="button" class="lens-btn" data-lens="debias">De-bias</button>
+            <button type="button" class="lens-btn" data-lens="apply-ethically">Apply Ethically</button>
+          </div>
+
+          <div class="toggles-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="opt-socratic" />
+              <span>Socratic mode</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="opt-deep" />
+              <span>Deep scan (up to 8)</span>
+            </label>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="btn-scan-page" class="btn btn-primary">Scan Page</button>
+            <button type="button" id="btn-scan-selection" class="btn btn-secondary">Scan Selection</button>
+            <button type="button" id="btn-clear-highlights" class="btn btn-ghost" title="Remove inline highlights from page">Clear</button>
+          </div>
+
+          <details class="paste-drawer">
+            <summary>Or paste text / draft directly</summary>
+            <textarea
+              id="paste-input"
+              rows="4"
+              placeholder="Paste a paragraph, post, memo, or paywalled excerpt..."
+            ></textarea>
+            <button type="button" id="btn-scan-paste" class="btn btn-secondary btn-sm">Analyze Pasted Text</button>
+          </details>
+        </div>
+
+        <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+        <div id="results-container" class="results-container">
+          <div class="empty-state">
+            <p class="empty-title">Ready to analyze</p>
+            <p class="empty-copy">
+              Click <strong>Scan Page</strong> to highlight cognitive biases, framing cues, and replication myths inline with numbered references — or highlight any passage on a webpage and right-click <strong>Analyze selection with human-nature</strong>.
+            </p>
+            <p class="empty-hint" id="engine-hint"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CATALOG VIEW -->
+      <section id="view-catalog" class="view">
+        <div class="catalog-controls">
+          <input
+            type="search"
+            id="catalog-search"
+            class="input"
+            placeholder="Search 44 entries, cues, or thinkers (Kahneman, Taleb, Sutherland...)"
+          />
+          <div class="filter-pills" id="catalog-filters">
+            <button type="button" class="pill active" data-filter="all">All</button>
+            <button type="button" class="pill" data-filter="robust">Robust</button>
+            <button type="button" class="pill" data-filter="context-dependent">Context-Dependent</button>
+            <button type="button" class="pill" data-filter="myths">Myths</button>
+          </div>
+        </div>
+        <div id="catalog-list" class="catalog-list"></div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section id="view-settings" class="view">
+        <form id="settings-form" class="settings-form">
+          <p class="settings-intro">
+            <strong>Local-first &amp; BYOK:</strong> The offline pre-scanner and 44-entry catalog work with zero API key. Add a key below for deep context-aware coaching — keys stay in local browser storage and requests go directly to your chosen provider.
+          </p>
+
+          <label class="field">
+            <span>Analysis Mode</span>
+            <select id="set-engine-mode" class="input">
+              <option value="auto">Auto (Use BYOK LLM if configured, else Local Pre-Scan)</option>
+              <option value="local">Local Pre-Scan only (Offline, zero API calls)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>LLM Provider</span>
+            <select id="set-provider" class="input">
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic (Claude)</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="custom">Local Ollama / OpenAI-Compatible</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Model</span>
+            <input type="text" id="set-model" class="input" placeholder="e.g. gpt-4o-mini" />
+          </label>
+
+          <label class="field">
+            <span>API Endpoint</span>
+            <input type="url" id="set-endpoint" class="input" placeholder="https://..." />
+          </label>
+
+          <label class="field">
+            <span>API Key (stored locally only)</span>
+            <input type="password" id="set-apikey" class="input" placeholder="sk-... (optional for local Ollama)" autocomplete="off" />
+          </label>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="set-highlight-page" checked />
+            <span>Highlight matched quotes inline on the page with numbered references</span>
+          </label>
+
+          <div class="action-row">
+            <button type="submit" class="btn btn-primary">Save Settings</button>
+            <button type="button" id="btn-reset-settings" class="btn btn-ghost">Reset Defaults</button>
+          </div>
+          <p id="settings-saved" class="saved-msg hidden">Saved locally.</p>
+        </form>
+      </section>
+    </main>
+
+    <script type="module" src="../src/sidepanel.js"></script>
+  </body>
+</html>

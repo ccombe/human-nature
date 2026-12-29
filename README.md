@@ -27,10 +27,12 @@ human-nature/
 │   └── time-defaults-and-friction/
 ├── myths/                       # 8 quarantined replication caveats & failed classics
 ├── skill/human-nature/          # Reusable agent skill (progressive disclosure)
+├── extension/                   # Chrome/Edge Manifest V3 Side Panel extension (Phase 2)
 ├── schema/entry.schema.json     # Canonical metadata contract (Phase 2 & 3+ ready)
 ├── scripts/
-│   ├── build-catalog.mjs        # Validates KB, compiles dist/catalog.json & routing index
-│   └── install-skill.sh         # Symlinks skill globally into ~/.agents/skills etc.
+│   ├── build-catalog.mjs        # Validates KB, compiles dist/ & extension/data/ catalog.json
+│   ├── install-skill.sh         # Symlinks skill globally into ~/.agents/skills etc.
+│   └── test-extension.mjs       # Verifies MV3 manifest, offline pre-scanner & LLM parser
 ├── dist/catalog.json            # Machine-readable compiled catalog
 ├── case-studies/                # Opt-in library of annotated real-world pieces
 ├── coaching-log/                # Opt-in personal coaching log (gitignored locally)
@@ -51,17 +53,24 @@ This symlinks `skill/human-nature` into `~/.agents/skills/human-nature` (and lin
 - **Socratic learning session:** *"Use human-nature in Socratic mode on this memo — don't tell me the bias names first."*
 - **Check a pop-science claim:** *"Use human-nature to check if this article's behavioral science claims hold up under replication."*
 
-### 3. Validate & rebuild the compiled catalog
+### 3. Load the Chrome / Edge browser extension (Phase 2)
+1. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
+2. Click **Load unpacked** and select the [`extension/`](extension/) folder.
+3. Click the **human-nature** brain icon in your toolbar to open the Side Panel, click **Scan Page** to highlight matched quotes inline on the page with numbered reference pills (`[1]`) and citation popovers — or highlight any passage and right-click **Analyze selection with human-nature**.
+4. Works offline out of the box (44-entry catalog + local pre-scanner); optionally add an OpenAI, Anthropic, Google Gemini, or local Ollama key in **Settings** (stored locally, never sent to a middleman server; see [`extension/PRIVACY.md`](extension/PRIVACY.md)).
+
+### 4. Validate & rebuild the compiled catalog
 Whenever you add or edit an entry in `catalog/` or `myths/`:
 ```bash
 node scripts/build-catalog.mjs
+node scripts/test-extension.mjs
 ```
-Zero external dependencies (requires Node.js >= 18). Validates all YAML metadata, required Markdown sections, and `pairings` references; regenerates `dist/catalog.json` and `skill/human-nature/references/routing-index.md`.
+Zero external dependencies (requires Node.js >= 18). Validates all YAML metadata, required Markdown sections, and `pairings` references; regenerates `dist/catalog.json`, `extension/data/catalog.json`, and `skill/human-nature/references/routing-index.md`.
 
 ## Roadmap
 
 - **Phase 1 (Complete):** 36-effect replication-graded behavioral science KB, 8-entry myths registry, `human-nature` agent skill (URLs, drafts, pasted text, Socratic mode, opt-in case studies & coaching log), and compiled JSON schema.
-- **Phase 2 (Next):** Chrome/Edge Manifest V3 Side Panel extension (`activeTab`, bundled `dist/catalog.json`, BYOK LLM deep scan, quote-anchored evidence cards).
+- **Phase 2 (Complete — MVP):** Chrome/Edge Manifest V3 Side Panel extension (`activeTab`, right-click selection trigger, inline HTML quote highlights with numbered reference pills & citation popovers, offline pre-scan + BYOK LLM).
 - **Phase 3+ (Planned):** Extensible expansion into non-behavioral mental models (systems thinking, probability/fat tails, strategy) via the `epistemic_type` schema without diluting v1's empirical replication bar.
 
 ## License & Attribution

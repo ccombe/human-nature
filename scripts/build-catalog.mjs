@@ -19,6 +19,7 @@ const CATALOG_DIR = path.join(ROOT, "catalog");
 const MYTHS_DIR = path.join(ROOT, "myths");
 const SCHEMA_PATH = path.join(ROOT, "schema", "entry.schema.json");
 const DIST_JSON = path.join(ROOT, "dist", "catalog.json");
+const EXT_DATA_JSON = path.join(ROOT, "extension", "data", "catalog.json");
 const ROUTING_MD = path.join(
   ROOT,
   "skill",
@@ -391,8 +392,12 @@ function main() {
     entries,
   };
 
+  const jsonOutput = JSON.stringify(compiled, null, 2) + "\n";
   fs.mkdirSync(path.dirname(DIST_JSON), { recursive: true });
-  fs.writeFileSync(DIST_JSON, JSON.stringify(compiled, null, 2) + "\n", "utf8");
+  fs.writeFileSync(DIST_JSON, jsonOutput, "utf8");
+
+  fs.mkdirSync(path.dirname(EXT_DATA_JSON), { recursive: true });
+  fs.writeFileSync(EXT_DATA_JSON, jsonOutput, "utf8");
 
   fs.mkdirSync(path.dirname(ROUTING_MD), { recursive: true });
   fs.writeFileSync(ROUTING_MD, generateRoutingMarkdown(entries), "utf8");
@@ -401,6 +406,7 @@ function main() {
     `Built ${counts.catalog} catalog entries + ${counts.myths} myths (${counts.total} total).`
   );
   console.log(`  JSON:    ${path.relative(ROOT, DIST_JSON)}`);
+  console.log(`  Ext KB:  ${path.relative(ROOT, EXT_DATA_JSON)}`);
   console.log(`  Routing: ${path.relative(ROOT, ROUTING_MD)}`);
   console.log(`  Grades:  ${JSON.stringify(counts.by_grade)}`);
 }
