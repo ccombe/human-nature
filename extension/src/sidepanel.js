@@ -106,20 +106,23 @@ async function ensureBridge(tabId, tabUrl = "") {
   } catch (err) {
     if (!isHostPermissionError(err)) throw err;
     const originPattern = getOriginPattern(tabUrl);
-    if (!originPattern || !chrome.permissions?.request) throw err;
+    if (!chrome.permissions?.request) throw err;
+
+    const originsToRequest = originPattern ? [originPattern] : ["https://*/*", "http://*/*"];
+    const hostLabel = originPattern ? new URL(tabUrl).hostname : "this site";
+
     let granted = false;
     try {
-      granted = await chrome.permissions.request({ origins: [originPattern] });
+      granted = await chrome.permissions.request({ origins: originsToRequest });
     } catch {
       granted = false;
     }
     if (!granted) {
-      const host = new URL(tabUrl).hostname;
       const permErr = new Error(
-        `Site access is needed for ${host} (activeTab expired after switching or reloading tabs).`
+        `Site access is needed for ${hostLabel} so the Side Panel can read and highlight this tab.`
       );
-      permErr.needsOriginGrant = originPattern;
-      permErr.hostname = host;
+      permErr.needsOriginGrant = originsToRequest;
+      permErr.hostname = hostLabel;
       throw permErr;
     }
     await chrome.scripting.executeScript({
@@ -571,12 +574,15 @@ async function runFromActiveTab(mode, fallbackSelection = "") {
         {
           isError: false,
           actionLabel: `Allow ${err.hostname} & Scan`,
-          onAction: async () => {
-            const ok = await chrome.permissions.request({
-              origins: [err.needsOriginGrant],
-            });
-            if (ok) runFromActiveTab(mode, fallbackSelection);
-            else setStatus("Permission was declined. You can still paste text below.", { isError: true });
+          onAction: () => {
+            // Call permissions.request synchronously in the click handler for a fresh user gesture.
+            chrome.permissions
+              .request({ origins: err.needsOriginGrant })
+              .then((ok) => {
+                if (ok) runFromActiveTab(mode, fallbackSelection);
+                else setStatus("Permission was declined. You can still paste text below.", { isError: true });
+              })
+              .catch((e) => setStatus(e?.message || "Permission request failed.", { isError: true }));
           },
         }
       );
@@ -645,12 +651,14 @@ async function copyWebPrompt(mode) {
         {
           isError: false,
           actionLabel: `Allow ${err.hostname} & Copy Prompt`,
-          onAction: async () => {
-            const ok = await chrome.permissions.request({
-              origins: [err.needsOriginGrant],
-            });
-            if (ok) copyWebPrompt(mode);
-            else setStatus("Permission was declined.", { isError: true });
+          onAction: () => {
+            chrome.permissions
+              .request({ origins: err.needsOriginGrant })
+              .then((ok) => {
+                if (ok) copyWebPrompt(mode);
+                else setStatus("Permission was declined.", { isError: true });
+              })
+              .catch((e) => setStatus(e?.message || "Permission request failed.", { isError: true }));
           },
         }
       );
@@ -956,6 +964,18 @@ async function init() {
     settings = { ...DEFAULT_SETTINGS };
     await chrome.storage.local.set({ hnSettings: settings });
     await loadSettings();
+  });
+  $("#btn-grant-all-sites").addEventListener("click", () => {
+    chrome.permissions
+      .request({ origins: ["https://*/*", "http://*/*"] })
+      .then((ok) => {
+        const btn = $("#btn-grant-all-sites");
+        if (ok) {
+          btn.textContent = "All-site access enabled ✓";
+          btn.disabled = true;
+        }
+      })
+      .catch(() => {});
   });
 
   // Listen for context menu triggers & inline highlight clicks
