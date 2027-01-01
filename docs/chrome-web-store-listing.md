@@ -53,16 +53,16 @@ PRIVACY-FIRST & ON-DEVICE BY DEFAULT
 
 ---
 
-## 3. Store Visual Assets
+## 3. Store Visual Assets (All Pre-Generated & Exact Dimensions)
 
 - **Store Icon (`128×128`):** `extension/icons/icon-128.png`
 - **Small Promo Tile (`440×280`):** `store-assets/small-promo-440x280.png`
-- **Screenshots (`1280×800` or `640×400`, upload 2–5):**
-  Capture directly in Chrome on a public article (e.g. a Substack post or news article):
-  1. Active article with inline emerald/amber/rose `<mark>` highlights, `[1]` pills, hover citation popover, and Side Panel open.
-  2. Clickable **Jump to highlight** index + expanded DOI citation card.
-  3. Searchable **Catalog (44)** showing `robust`, `context-dependent`, and `myth` grades.
-  4. **Chrome Built-in AI (Gemini Nano)** on-device status / Settings tab.
+- **Screenshots (`1280×800`, upload all 4):**
+  1. `store-assets/screenshot-1-inline-highlights.png` — Inline color-coded highlights (`[1]`, `[2]`, `[3]`), citation popover with DOI, Chrome Built-in AI status, and clickable **Jump to highlight** index.
+  2. `store-assets/screenshot-2-debias-rewrites.png` — **De-bias** coaching lens with voice-preserving rewrites, trade-offs, verified DOIs, and right-click *"Analyze selection with human-nature"*.
+  3. `store-assets/screenshot-3-catalog-explorer.png` — Searchable offline **Catalog (44)** with `robust`, `context-dependent`, and `myth` grades + boundary conditions.
+  4. `store-assets/screenshot-4-socratic-and-privacy.png` — **Socratic Mode** coaching preview + local-first Chrome Built-in AI & optional BYOK Settings.
+  *(Regenerate anytime with `node scripts/generate-store-screenshots.mjs`.)*
 
 ---
 
