@@ -1,3 +1,7 @@
+# Local secrets / wizard state
+.env
+.env.*
+
 # Personal coaching logs stay local & private by default
 coaching-log/*
 !coaching-log/README.md
